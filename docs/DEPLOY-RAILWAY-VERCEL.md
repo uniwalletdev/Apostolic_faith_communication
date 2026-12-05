@@ -45,6 +45,9 @@ The quickest way to get AFM Connect live for a pilot, before handing it to the c
 | `ANTHROPIC_API_KEY` | optional: lets Claude pick sermon moments |
 | `TRANSCRIBE_API_KEY` | optional: automatic transcripts (OpenAI); or upload YouTube captions instead |
 
+   To test before Microsoft sign-in is ready, see **Testing with any email** below: use `AUTH_MODE=pilot`
+   and `PILOT_PASSWORD` instead of the `ENTRA_*` variables.
+
 6. Deploy. Database tables are created automatically. Open the service **Shell** (or `railway ssh`) once:
    ```bash
    ADMIN_EMAIL=you@apostolicfaith.org.uk node dist/server/cli.js seed
@@ -54,6 +57,23 @@ The quickest way to get AFM Connect live for a pilot, before handing it to the c
 Keep **one** replica to start: video work runs inside it. If you later need more, run a second service from the
 same repo with `RUN_JOBS=true`, set `RUN_JOBS=false` on the web service, and give both the same storage
 (use the S3/R2 option below, because a Railway volume attaches to one service).
+
+### Testing with any email (before Microsoft sign-in)
+
+For a trial run with your own email address, before the church's Microsoft accounts are set up:
+
+| Variable | Value |
+|---|---|
+| `AUTH_MODE` | `pilot` |
+| `PILOT_PASSWORD` | a long random password, at least 16 characters (`openssl rand -base64 24`) |
+
+Leave out the `ENTRA_*` variables. Run the seed with your own email as `ADMIN_EMAIL` (any domain), then sign in
+with that email and the test password. Add other testers on the **Staff & roles** page with any email; they use the same
+password. After 5 wrong attempts an email is locked for 15 minutes.
+
+Use test data only in this mode: one shared password is weaker than Microsoft sign-in. Before real members,
+switch to `AUTH_MODE=entra` (section 2) and delete `PILOT_PASSWORD`. Then add staff with their
+`@apostolicfaith.org.uk` emails, because only those can sign in with Microsoft.
 
 ## 2. Microsoft sign-in
 

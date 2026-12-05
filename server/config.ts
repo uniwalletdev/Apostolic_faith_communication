@@ -12,7 +12,7 @@ function env(name: string, fallback?: string): string {
   return v;
 }
 
-export type AuthMode = "entra" | "dev";
+export type AuthMode = "entra" | "dev" | "pilot";
 
 export interface Config {
   env: string;
@@ -23,6 +23,7 @@ export interface Config {
   sessionSecret: string;
   encryptionKey: string;
   authMode: AuthMode;
+  pilotPassword: string;
   entra: { tenantId: string; clientId: string; clientSecret: string; allowedDomain: string };
   runWorker: boolean;
   workerIntervalSeconds: number;
@@ -49,6 +50,11 @@ export function loadConfig(): Config {
   if (nodeEnv === "production" && authMode === "dev") {
     throw new Error("AUTH_MODE=dev is not allowed when NODE_ENV=production");
   }
+  if (!["entra", "dev", "pilot"].includes(authMode)) throw new Error(`AUTH_MODE must be entra, dev or pilot, not "${authMode}"`);
+  const pilotPassword = env("PILOT_PASSWORD", "");
+  if (authMode === "pilot" && pilotPassword.length < 16) {
+    throw new Error("AUTH_MODE=pilot needs PILOT_PASSWORD of at least 16 characters (e.g. openssl rand -base64 24)");
+  }
   return {
     env: nodeEnv,
     port: Number(env("PORT", "8080")),
@@ -58,6 +64,7 @@ export function loadConfig(): Config {
     sessionSecret: env("SESSION_SECRET", nodeEnv === "production" ? undefined : "dev-session-secret-change-me-0123456789"),
     encryptionKey: env("ENCRYPTION_KEY", nodeEnv === "production" ? undefined : "dev-encryption-key-change-me-0123456789"),
     authMode,
+    pilotPassword,
     entra: {
       tenantId: env("ENTRA_TENANT_ID", ""),
       clientId: env("ENTRA_CLIENT_ID", ""),

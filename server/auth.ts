@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { createRemoteJWKSet, jwtVerify, SignJWT } from "jose";
 import type { Deps } from "./services/publish.js";
@@ -104,6 +104,35 @@ export function registerAuth(app: FastifyInstance, deps: Deps) {
     app.post<{ Body: { email: string } }>("/auth/dev-login", async (req, reply) => {
       const u = (await deps.db.query(`select id from users where lower(email) = lower($1) and active`, [req.body?.email ?? ""])).rows[0];
       if (!u) throw new HttpError(403, "No active user with that email. Run the seed with ADMIN_EMAIL, or add the user first.");
+      await startSession(deps, reply, u.id);
+      return { ok: true };
+    });
+    return;
+  }
+
+  if (cfg.authMode === "pilot") {
+    // Testing before Microsoft sign-in is set up: any email that a national admin has added,
+    // plus the shared PILOT_PASSWORD. Switch to AUTH_MODE=entra before real member data goes in.
+    const hash = (s: string) => createHash("sha256").update(s).digest();
+    const expected = hash(cfg.pilotPassword);
+    const failures = new Map<string, { count: number; until: number }>();
+    const LIMIT = 5, LOCK_MS = 15 * 60_000;
+    app.post<{ Body: { email?: string; password?: string } }>("/auth/pilot-login", async (req, reply) => {
+      const email = String(req.body?.email ?? "").trim().toLowerCase();
+      const key = `${req.ip}|${email}`;
+      const now = Date.now();
+      const f = failures.get(key);
+      if (f && f.count >= LIMIT && f.until > now) throw new HttpError(429, "Too many attempts. Try again in 15 minutes.");
+      const passwordOk = timingSafeEqual(hash(String(req.body?.password ?? "")), expected);
+      const u = passwordOk
+        ? (await deps.db.query(`select id from users where lower(email) = $1 and active`, [email])).rows[0]
+        : undefined;
+      if (!u) {
+        const prev = f && f.until > now ? f.count : 0;
+        failures.set(key, { count: prev + 1, until: now + LOCK_MS });
+        throw new HttpError(403, "Email or test password not recognised.");
+      }
+      failures.delete(key);
       await startSession(deps, reply, u.id);
       return { ok: true };
     });

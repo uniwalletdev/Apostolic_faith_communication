@@ -263,3 +263,43 @@ describe("dashboard and GDPR", () => {
     expect((await db.query(`select count(*)::int n from inbound_messages where from_phone = '447700900123'`)).rows[0].n).toBe(0);
   });
 });
+
+describe("Test sign-in (AUTH_MODE=pilot)", () => {
+  const PASSWORD = "a-long-test-password-123";
+  let pilot: FastifyInstance;
+  const attempt = (email: string, password: string) =>
+    pilot.inject({ method: "POST", url: "/auth/pilot-login", payload: { email, password } });
+
+  beforeAll(async () => {
+    await db.query(`insert into users (email, is_national_admin, active) values ('tester@example.com', true, true) on conflict do nothing`);
+    const cfg = { ...loadConfig(), databaseUrl: TEST_DB, authMode: "pilot" as const, pilotPassword: PASSWORD };
+    pilot = buildApp({ db, cfg, fetch: fakeFetch }).app;
+    await pilot.ready();
+  });
+  afterAll(async () => { await pilot?.close(); });
+
+  it("signs in an added user with any email domain and the test password", async () => {
+    const res = await attempt("Tester@Example.com", PASSWORD);
+    expect(res.statusCode).toBe(200);
+    const cookie = String(res.headers["set-cookie"]).split(";")[0];
+    const me = await pilot.inject({ url: "/api/me", headers: { cookie } });
+    expect(me.json().email).toBe("tester@example.com");
+  });
+
+  it("refuses a wrong password, an unknown email, and the email-only sign-in", async () => {
+    expect((await attempt("tester@example.com", "wrong")).statusCode).toBe(403);
+    expect((await attempt("nobody@example.com", PASSWORD)).statusCode).toBe(403);
+    expect((await pilot.inject({ method: "POST", url: "/auth/dev-login", payload: { email: "tester@example.com" } })).statusCode).toBe(404);
+  });
+
+  it("locks out after 5 failed attempts", async () => {
+    for (let i = 0; i < 5; i++) await attempt("locked@example.com", "wrong");
+    expect((await attempt("locked@example.com", PASSWORD)).statusCode).toBe(429);
+  });
+
+  it("refuses to start in pilot mode without a long enough password", () => {
+    const saved = { ...process.env };
+    Object.assign(process.env, { AUTH_MODE: "pilot", PILOT_PASSWORD: "short" });
+    try { expect(() => loadConfig()).toThrow(/PILOT_PASSWORD/); } finally { process.env = saved; }
+  });
+});
