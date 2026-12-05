@@ -1,0 +1,23 @@
+// Ready-made starting points for posts, based on the church's programmes on
+// apostolicfaith.org.uk. Pick one, then edit the details.
+
+export interface Template { key: string; group: string; title: string; body: string; link?: string; channels: string[]; lists?: string[] }
+
+export const TEMPLATES: Template[] = [
+  { key: "sunday", group: "Services", title: "Sunday service", body: "Join us this Sunday as we worship together and hear God's Word. Everyone is welcome. Bring a friend!", channels: ["whatsapp", "facebook", "instagram", "website"] },
+  { key: "visitors", group: "Services", title: "Visiting us for the first time?", body: "We would love to welcome you. Find your nearest Apostolic Faith church or group across the UK and Europe.", link: "https://apostolicfaith.org.uk/our-churches/", channels: ["facebook", "instagram", "website"] },
+  { key: "devotional", group: "Daily", title: "Today's devotional", body: "Start your day with God. Read today's Daybreak devotional.", link: "https://www.apostolicfaith.org/daybreak-devotional", channels: ["whatsapp", "telegram"] },
+  { key: "sundayschool", group: "Sunday School", title: "This week's Sunday School lesson", body: "Lessons for every age are ready: Bible Study, Answer, Search and Primary Pals. Read ahead with your family.", link: "https://apostolicfaith.org.uk/sunday-school/", channels: ["whatsapp", "facebook"], lists: ["sunday_school"] },
+  { key: "camp", group: "Camp Meeting", title: "Western Europe Camp Meeting", body: "Our camp meeting is a time of spiritual refreshing and fellowship, with Bible teaching, youth services and evangelistic meetings. Held at Cefn Lea Park, Newtown, Wales, normally in the last week of July. Plan now to attend!", link: "https://apostolicfaith.org.uk/camp-meeting/", channels: ["whatsapp", "facebook", "instagram", "website"] },
+  { key: "youthcamp", group: "Youth", title: "Youth Camp", body: "Calling all young people! Youth Camp is coming. Details and registration on our website.", link: "https://apostolicfaith.org.uk/yc-2026/", channels: ["whatsapp", "instagram", "tiktok"], lists: ["youth"] },
+  { key: "welfare-love", group: "Welfare", title: "God's Love Day", body: "Our Welfare Team invites you to God's Love Day: showing God's love through practical support and fellowship.", channels: ["whatsapp", "facebook", "website"], lists: ["everyone", "welfare"] },
+  { key: "welfare-mh", group: "Welfare", title: "Mental Health Awareness", body: "You are not alone. Join our Mental Health Awareness session with the Welfare Team. All welcome, in confidence.", channels: ["whatsapp", "facebook", "website"], lists: ["everyone", "welfare"] },
+  { key: "welfare-skills", group: "Welfare", title: "Skills and Business Innovation", body: "Grow your skills: join our Skill Development and Business Innovation session, organised by the Welfare Team.", channels: ["whatsapp", "facebook"], lists: ["everyone", "welfare"] },
+  { key: "jireh", group: "Welfare", title: "Jehovah Jireh Day", body: "The Lord will provide. Join us for Jehovah Jireh Day with the Welfare Team.", channels: ["whatsapp", "facebook"], lists: ["everyone", "welfare"] },
+  { key: "elderly", group: "Young @ Heart", title: "Young @ Heart 65+", body: "Faith, fellowship and healthy-ageing lessons for our over-65s. Come and enjoy warm company and practical teaching.", channels: ["whatsapp"], lists: ["young_at_heart"] },
+  { key: "prayer", group: "Prayer", title: "We would love to pray with you", body: "Send PRAY followed by your request to our WhatsApp number, privately, any time. Our pastoral team will pray with you.", channels: ["whatsapp", "facebook", "instagram"] },
+  { key: "testimony", group: "Testimonies", title: "Share your testimony", body: "What has God done for you? Share your testimony to encourage others. Speak to your pastor or send it to us.", link: "https://apostolicfaith.org.uk/testimonies/", channels: ["whatsapp", "facebook"] },
+  { key: "magazine", group: "Library", title: "New magazine and tracts", body: "Read the latest magazine and gospel tracts. Share them with someone who needs encouragement today.", link: "https://apostolicfaith.org.uk/magazine/", channels: ["facebook", "website", "telegram"] },
+  { key: "webcast", group: "Media", title: "Watch our services online", body: "Can't be with us in person? Join the webcast live, or catch up on previous services.", link: "https://apostolicfaith.org.uk/media/", channels: ["facebook", "instagram", "website"] },
+  { key: "christmas", group: "Seasons", title: "Christmas Concert", body: "Join us for an evening of carols, readings and the message of Christ's birth. Everyone is welcome; bring a friend!", channels: ["whatsapp", "facebook", "instagram", "website"] },
+];

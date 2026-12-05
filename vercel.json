@@ -1,0 +1,18 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": null,
+  "installCommand": "npm ci",
+  "buildCommand": "npm run build:web",
+  "outputDirectory": "dist/web",
+  "rewrites": [
+    { "source": "/api/:path*", "destination": "https://YOUR-API.up.railway.app/api/:path*" },
+    { "source": "/auth/:path*", "destination": "https://YOUR-API.up.railway.app/auth/:path*" },
+    { "source": "/media/:path*", "destination": "https://YOUR-API.up.railway.app/media/:path*" },
+    { "source": "/files/:path*", "destination": "https://YOUR-API.up.railway.app/files/:path*" },
+    { "source": "/calendar/:path*", "destination": "https://YOUR-API.up.railway.app/calendar/:path*" },
+    { "source": "/join/:path*", "destination": "https://YOUR-API.up.railway.app/join/:path*" },
+    { "source": "/webhooks/:path*", "destination": "https://YOUR-API.up.railway.app/webhooks/:path*" },
+    { "source": "/health", "destination": "https://YOUR-API.up.railway.app/health" },
+    { "source": "/(.*)", "destination": "/index.html" }
+  ]
+}

@@ -1,0 +1,149 @@
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { CalendarPlus, Copy, Pencil, Plus } from "lucide-react";
+import { useState } from "react";
+import { api, can } from "../api";
+import { locName, useApp, useEditableLocations } from "../App";
+import { Checkboxes, copy, Empty, ErrorNote, Field, fmtDateTime, Modal, Page } from "../ui";
+
+interface EventRow {
+  id: string; location_id: string | null; title: string; description: string | null; venue: string | null; join_url: string | null;
+  starts_at: string; duration_minutes: number; repeat_rule: string | null; repeat_text: string; next_at: string | null; timezone: string;
+  audience_lists: string[]; channels: string[]; reminder_offsets: number[]; status: string;
+}
+
+const REPEATS = [
+  ["none", "Does not repeat"], ["daily", "Every day"], ["weekdays", "Weekdays (Mon–Fri)"], ["weekly", "Every week"],
+  ["fortnightly", "Every 2 weeks"], ["monthly_weekday", "Monthly, same week & day (e.g. first Sunday)"], ["monthly_day", "Monthly, same date"],
+  ["quarterly_weekday", "Quarterly, same week & day"], ["yearly", "Every year"], ["custom", "Custom rule…"],
+] as const;
+
+const REMINDERS = [
+  { key: "10080", label: "1 week before" }, { key: "1440", label: "1 day before" }, { key: "120", label: "2 hours before" },
+  { key: "60", label: "1 hour before" }, { key: "30", label: "30 min before" }, { key: "15", label: "15 min before" }, { key: "0", label: "At the start" },
+];
+const EVENT_CHANNELS = [
+  { key: "whatsapp", label: "WhatsApp" }, { key: "telegram", label: "Telegram" }, { key: "facebook", label: "Facebook" }, { key: "email", label: "Email" },
+];
+
+function localParts(iso: string, tz: string) {
+  const p = Object.fromEntries(new Intl.DateTimeFormat("en-GB", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" })
+    .formatToParts(new Date(iso)).map((x) => [x.type, x.value]));
+  return { date: `${p.year}-${p.month}-${p.day}`, time: `${p.hour}:${p.minute}` };
+}
+
+export default function SchedulePage() {
+  const { me, lookups, location } = useApp();
+  const qc = useQueryClient();
+  const events = useQuery({ queryKey: ["events", location], queryFn: () => api<EventRow[]>(`/api/events${location ? `?location=${location}` : ""}`) });
+  const upcoming = useQuery({ queryKey: ["upcoming", location], queryFn: () => api<any[]>(`/api/events/upcoming?days=21${location ? `&location=${location}` : ""}`) });
+  const [editing, setEditing] = useState<Partial<EventRow> | null>(null);
+  const loc = lookups.locations.find((l) => l.id === location) ?? lookups.locations.find((l) => l.kind === "hq")!;
+  const icsUrl = `${lookups.publicBaseUrl}/calendar/${loc.code}.ics`;
+
+  return (
+    <Page title="Schedule" subtitle="Once, weekly, monthly, quarterly or custom. National events appear in every location."
+      actions={<button className="btn-primary" onClick={() => setEditing({})}><Plus size={16} />New event</button>}>
+      <div className="grid grid-cols-1 xl:grid-cols-[1.5fr_1fr] gap-4">
+        <div className="card overflow-x-auto">
+          {events.data?.length === 0 ? <Empty>No events yet. Add morning prayer, Bible study or Sunday service to get started.</Empty> : (
+            <table className="w-full">
+              <thead><tr><th className="th">From</th><th className="th">Event</th><th className="th">How often</th><th className="th">Next</th><th className="th">Sends to</th><th className="th"></th></tr></thead>
+              <tbody>
+                {events.data?.map((e) => (
+                  <tr key={e.id} className={e.status === "paused" ? "opacity-50" : ""}>
+                    <td className="td"><span className={`chip ${e.location_id ? "bg-leaf-soft text-leaf" : ""}`}>{e.location_id ? locName(lookups, e.location_id) : "National"}</span></td>
+                    <td className="td font-bold">{e.title}{e.status === "paused" && <span className="chip ml-2">Paused</span>}</td>
+                    <td className="td">{e.repeat_text}</td>
+                    <td className="td whitespace-nowrap">{fmtDateTime(e.next_at)}</td>
+                    <td className="td"><div className="flex flex-wrap gap-1">{e.channels.map((c) => <span key={c} className="chip">{c}</span>)}<span className="chip">calendar</span></div></td>
+                    <td className="td">{can(me, "edit_content", e.location_id) && <button className="btn-outline px-2 py-1" onClick={() => setEditing(e)} aria-label="Edit"><Pencil size={14} /></button>}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </div>
+        <div className="flex flex-col gap-4">
+          <div className="card bg-plum text-white">
+            <h3 className="font-bold text-lg flex items-center gap-2"><CalendarPlus size={20} className="text-gold" />Phone calendar for {loc.name}</h3>
+            <p className="text-sm text-plum-100 mt-1 mb-3">Members subscribe once; every meeting appears with alerts and the join link.</p>
+            <div className="flex flex-col gap-2">
+              <a className="btn-gold" href={icsUrl.replace(/^https?:/, "webcal:")}>iPhone: subscribe</a>
+              <a className="btn-gold" href={`https://calendar.google.com/calendar/render?cid=${encodeURIComponent(icsUrl.replace(/^https?:/, "webcal:"))}`} target="_blank" rel="noreferrer">Android / Google: add calendar</a>
+              <button className="btn bg-plum-600 text-white" onClick={() => copy(icsUrl)}><Copy size={14} />Copy calendar link</button>
+            </div>
+          </div>
+          <div className="card">
+            <h3 className="font-bold text-lg text-plum mb-2">Next 3 weeks</h3>
+            {upcoming.data?.slice(0, 14).map((u, i) => (
+              <div key={i} className="flex gap-3 py-1.5 text-sm border-b border-plum-50 last:border-0">
+                <span className="w-36 font-bold text-plum-500">{fmtDateTime(u.start)}</span><span>{u.title}</span>
+              </div>
+            ))}
+            {upcoming.data?.length === 0 && <Empty>Nothing coming up.</Empty>}
+          </div>
+        </div>
+      </div>
+      {editing && <EventEditor initial={editing} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); qc.invalidateQueries({ queryKey: ["events"] }); qc.invalidateQueries({ queryKey: ["upcoming"] }); }} />}
+    </Page>
+  );
+}
+
+function EventEditor({ initial, onClose, onSaved }: { initial: Partial<EventRow>; onClose: () => void; onSaved: () => void }) {
+  const { lookups, location } = useApp();
+  const locs = useEditableLocations();
+  const tz = initial.timezone ?? "Europe/London";
+  const start = initial.starts_at ? localParts(initial.starts_at, tz) : { date: new Date().toISOString().slice(0, 10), time: "19:30" };
+  const [f, setF] = useState({
+    location_id: initial.id ? initial.location_id ?? null : (locs.find((l) => l.id === location)?.id ?? locs[0]?.id ?? null),
+    title: initial.title ?? "", description: initial.description ?? "", venue: initial.venue ?? "", join_url: initial.join_url ?? "",
+    start_date: start.date, start_time: start.time, duration_minutes: initial.duration_minutes ?? 60,
+    repeat_preset: initial.id ? (initial.repeat_rule ? "custom" : "none") : "weekly", repeat_rule: initial.repeat_rule ?? "",
+    audience_lists: initial.audience_lists ?? ["everyone"], channels: initial.channels ?? ["whatsapp"],
+    reminder_offsets: (initial.reminder_offsets ?? [30]).map(String), status: initial.status ?? "active",
+  });
+  const set = (k: string, v: unknown) => setF((x) => ({ ...x, [k]: v }));
+  const save = useMutation({
+    mutationFn: () => api(initial.id ? `/api/events/${initial.id}` : "/api/events", {
+      method: initial.id ? "PUT" : "POST",
+      body: { ...f, timezone: tz, duration_minutes: Number(f.duration_minutes), reminder_offsets: f.reminder_offsets.map(Number), repeat_rule: f.repeat_preset === "custom" ? f.repeat_rule : null },
+    }),
+    onSuccess: onSaved,
+  });
+  const cancel = useMutation({ mutationFn: () => api(`/api/events/${initial.id}`, { method: "DELETE" }), onSuccess: onSaved });
+
+  return (
+    <Modal title={initial.id ? "Edit event" : "New event"} onClose={onClose} wide>
+      <form className="grid grid-cols-1 md:grid-cols-2 gap-4" onSubmit={(e) => { e.preventDefault(); save.mutate(); }}>
+        <Field label="Title"><input className="input" value={f.title} onChange={(e) => set("title", e.target.value)} required placeholder="e.g. Morning prayer" /></Field>
+        <Field label="For"><select className="input" value={f.location_id ?? ""} onChange={(e) => set("location_id", e.target.value || null)}>
+          {locs.map((l) => <option key={l.id ?? "national"} value={l.id ?? ""}>{l.name}</option>)}</select></Field>
+        <Field label="Date of first meeting"><input className="input" type="date" value={f.start_date} onChange={(e) => set("start_date", e.target.value)} required /></Field>
+        <div className="grid grid-cols-2 gap-3">
+          <Field label="Start time (UK)"><input className="input" type="time" value={f.start_time} onChange={(e) => set("start_time", e.target.value)} required /></Field>
+          <Field label="Length (minutes)"><input className="input" type="number" min={5} value={f.duration_minutes} onChange={(e) => set("duration_minutes", e.target.value)} /></Field>
+        </div>
+        <Field label="Repeats" hint={initial.id && initial.repeat_rule ? `Currently: ${initial.repeat_text}` : "Patterns like “first Sunday” follow the date you pick."}>
+          <select className="input" value={f.repeat_preset} onChange={(e) => set("repeat_preset", e.target.value)}>
+            {REPEATS.map(([k, label]) => <option key={k} value={k}>{label}</option>)}</select></Field>
+        {f.repeat_preset === "custom" ? (
+          <Field label="Custom rule" hint="iCalendar format, e.g. FREQ=MONTHLY;BYDAY=+1SU,+3SU (1st and 3rd Sunday)">
+            <input className="input font-mono" value={f.repeat_rule} onChange={(e) => set("repeat_rule", e.target.value)} /></Field>
+        ) : <div />}
+        <Field label="Online join link (Zoom/YouTube)"><input className="input" type="url" value={f.join_url} onChange={(e) => set("join_url", e.target.value)} placeholder="https://tiny.cc/afmchurch" /></Field>
+        <Field label="Venue (optional)"><input className="input" value={f.venue} onChange={(e) => set("venue", e.target.value)} placeholder="13 Penhill Road, Bexley" /></Field>
+        <div className="md:col-span-2"><Field label="Message details (optional)"><textarea className="input" rows={2} value={f.description} onChange={(e) => set("description", e.target.value)} placeholder="Topic, scripture or anything members should know" /></Field></div>
+        <div className="md:col-span-2"><span className="label">Remind members</span><Checkboxes options={REMINDERS} value={f.reminder_offsets} onChange={(v) => set("reminder_offsets", v)} /></div>
+        <div><span className="label">Send reminders by</span><Checkboxes options={EVENT_CHANNELS} value={f.channels} onChange={(v) => set("channels", v)} />
+          <p className="text-xs text-muted mt-1">The phone calendar always includes it.</p></div>
+        <div><span className="label">Who</span><Checkboxes options={lookups.lists.map((l) => ({ key: l.key, label: l.name }))} value={f.audience_lists} onChange={(v) => set("audience_lists", v)} /></div>
+        {initial.id && <Field label="Status"><select className="input" value={f.status} onChange={(e) => set("status", e.target.value)}><option value="active">Active</option><option value="paused">Paused</option></select></Field>}
+        <div className="md:col-span-2"><ErrorNote error={save.error ?? cancel.error} /></div>
+        <div className="md:col-span-2 flex justify-between">
+          {initial.id ? <button type="button" className="btn-danger" onClick={() => confirm("Cancel this event and all future meetings?") && cancel.mutate()}>Cancel event</button> : <span />}
+          <button className="btn-primary" disabled={save.isPending}>{save.isPending ? "Saving…" : "Save event"}</button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
