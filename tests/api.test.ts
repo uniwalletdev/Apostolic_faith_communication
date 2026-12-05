@@ -1,0 +1,265 @@
+import { createHmac } from "node:crypto";
+import type { FastifyInstance } from "fastify";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { buildApp } from "../server/app.js";
+import { loadConfig } from "../server/config.js";
+import { createPool, migrate, type Db } from "../server/db.js";
+import { seed } from "../server/seed.js";
+import { createEventReminders, tick } from "../server/services/worker.js";
+import type { Deps } from "../server/services/publish.js";
+
+// Integration tests against a real PostgreSQL database.
+// Set TEST_DATABASE_URL, or a local server on port 5433 with afm_connect_test is used.
+
+const TEST_DB = process.env.TEST_DATABASE_URL ?? "postgres://postgres@localhost:5433/afm_connect_test";
+const APP_SECRET = "test-app-secret";
+
+/** Fake platform APIs: records every call and answers like Meta would. */
+const calls: { url: string; body: any }[] = [];
+const fakeFetch: typeof fetch = async (input, init) => {
+  const url = String(input);
+  let body: any = init?.body;
+  if (typeof body === "string") { try { body = JSON.parse(body); } catch { /* text */ } }
+  if (body instanceof URLSearchParams) body = Object.fromEntries(body);
+  calls.push({ url, body });
+  if (url.includes("graph.facebook.com") && url.endsWith("/messages")) return Response.json({ messages: [{ id: "wamid." + calls.length }] });
+  if (url.includes("graph.facebook.com") && url.includes("/photos")) return Response.json({ id: "1", post_id: "111_222" });
+  if (url.includes("graph.facebook.com") && url.includes("/feed")) return Response.json({ id: "111_333" });
+  if (url.includes("/afm/v1/live")) return Response.json({ live: true, id: "abc123XYZ" });
+  return new Response("not found", { status: 404 });
+};
+
+let db: Db;
+let app: FastifyInstance;
+let deps: Deps;
+let adminCookie: string;
+let bexleyId: string;
+let peckhamId: string;
+
+async function login(email: string): Promise<string> {
+  const res = await app.inject({ method: "POST", url: "/auth/dev-login", payload: { email } });
+  expect(res.statusCode).toBe(200);
+  return String(res.headers["set-cookie"]).split(";")[0];
+}
+
+function waWebhook(from: string, msg: Record<string, unknown>) {
+  const payload = JSON.stringify({ entry: [{ changes: [{ value: { metadata: { phone_number_id: "PNID" }, messages: [{ id: "m" + Math.random(), from, ...msg }] } }] }] });
+  const sig = "sha256=" + createHmac("sha256", APP_SECRET).update(payload).digest("hex");
+  return app.inject({ method: "POST", url: "/webhooks/whatsapp", payload, headers: { "content-type": "application/json", "x-hub-signature-256": sig } });
+}
+
+const settle = () => new Promise((r) => setTimeout(r, 150));
+
+beforeAll(async () => {
+  db = createPool(TEST_DB, false);
+  await db.query("drop schema public cascade; create schema public;");
+  await migrate(db, () => {});
+  await seed(db, { adminEmail: "admin@apostolicfaith.org.uk" });
+  process.env.AUTH_MODE = "dev";
+  const cfg = { ...loadConfig(), databaseUrl: TEST_DB, publicBaseUrl: "https://connect.example.org" };
+  const built = buildApp({ db, cfg, fetch: fakeFetch });
+  app = built.app;
+  deps = built.deps;
+  await app.ready();
+  adminCookie = await login("admin@apostolicfaith.org.uk");
+  bexleyId = (await db.query(`select id from locations where code='BEXLEY'`)).rows[0].id;
+  peckhamId = (await db.query(`select id from locations where code='PECKHAM'`)).rows[0].id;
+});
+
+afterAll(async () => {
+  await app?.close();
+  await db?.end();
+});
+
+describe("sign-in and permissions", () => {
+  it("rejects requests without a session", async () => {
+    expect((await app.inject({ url: "/api/me" })).statusCode).toBe(401);
+  });
+
+  it("lets a national admin add staff with roles, and limits what they see", async () => {
+    const save = await app.inject({
+      method: "POST", url: "/api/users", headers: { cookie: adminCookie },
+      payload: { email: "media.peckham@apostolicfaith.org.uk", roles: [{ location_id: peckhamId, role: "media" }] },
+    });
+    expect(save.statusCode).toBe(200);
+    const media = await login("media.peckham@apostolicfaith.org.uk");
+    expect((await app.inject({ url: "/api/members", headers: { cookie: media } })).json()).toEqual([]);
+    // A media volunteer cannot add members, manage connections or create national events.
+    expect((await app.inject({ method: "POST", url: "/api/members", headers: { cookie: media }, payload: { location_id: peckhamId, phone: "07700900001", consent_confirmed: true } })).statusCode).toBe(403);
+    expect((await app.inject({ method: "PUT", url: "/api/connections", headers: { cookie: media }, payload: { location_id: peckhamId, channel: "facebook" } })).statusCode).toBe(403);
+    const nat = await app.inject({ method: "POST", url: "/api/events", headers: { cookie: media }, payload: { location_id: null, title: "National", start_date: "2027-01-01", start_time: "10:00" } });
+    expect(nat.statusCode).toBe(403);
+    // …but their posts for Peckham wait for approval.
+    const post = await app.inject({ method: "POST", url: "/api/posts", headers: { cookie: media }, payload: { location_id: peckhamId, title: "Youth night", body: "Friday 7pm", channels: ["facebook"], action: "schedule" } });
+    expect(post.json().status).toBe("pending_approval");
+  });
+});
+
+describe("locations", () => {
+  it("lists the 18 locations from the website", async () => {
+    const res = await app.inject({ url: "/api/locations", headers: { cookie: adminCookie } });
+    const rows = res.json();
+    expect(rows).toHaveLength(18);
+    expect(rows[0].code).toBe("BEXLEY");
+  });
+});
+
+describe("schedule and calendar", () => {
+  it("creates a repeating event and publishes it in the phone calendar feed", async () => {
+    const res = await app.inject({
+      method: "POST", url: "/api/events", headers: { cookie: adminCookie },
+      payload: { location_id: null, title: "Morning prayer", join_url: "https://zoom.us/j/123", start_date: "2026-12-01", start_time: "06:00", repeat_preset: "weekdays", channels: ["whatsapp"], reminder_offsets: [30] },
+    });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().repeat_text).toMatch(/weekday|Monday/i);
+    const ics = await app.inject({ url: "/calendar/BEXLEY.ics" });
+    expect(ics.statusCode).toBe(200);
+    expect(ics.headers["content-type"]).toContain("text/calendar");
+    expect(ics.body).toContain("SUMMARY:Morning prayer");
+    expect((await app.inject({ url: "/calendar/NOWHERE.ics" })).statusCode).toBe(404);
+  });
+
+  it("rejects an invalid custom repeat rule", async () => {
+    const res = await app.inject({ method: "POST", url: "/api/events", headers: { cookie: adminCookie },
+      payload: { location_id: bexleyId, title: "Odd", start_date: "2027-01-01", start_time: "10:00", repeat_preset: "custom", repeat_rule: "nonsense" } });
+    expect(res.statusCode).toBeGreaterThanOrEqual(400);
+  });
+});
+
+describe("posts", () => {
+  it("publishes now: unconnected channels become volunteer tasks", async () => {
+    const res = await app.inject({
+      method: "POST", url: "/api/posts", headers: { cookie: adminCookie },
+      payload: { location_id: bexleyId, title: "Carol Service", body: "Sunday 20 Dec, 6pm", channels: ["facebook", "tiktok"], action: "publish_now" },
+    });
+    const post = res.json();
+    expect(post.status).toBe("published");
+    expect(post.deliveries.map((d: any) => d.status).sort()).toEqual(["manual", "manual"]);
+    const outbox = (await app.inject({ url: "/api/outbox", headers: { cookie: adminCookie } })).json();
+    expect(outbox.length).toBeGreaterThanOrEqual(2);
+    const done = await app.inject({ method: "POST", url: `/api/deliveries/${outbox[0].id}/mark-posted`, headers: { cookie: adminCookie }, payload: {} });
+    expect(done.statusCode).toBe(200);
+  });
+
+  it("posts to a connected Facebook Page", async () => {
+    const save = await app.inject({ method: "PUT", url: "/api/connections", headers: { cookie: adminCookie },
+      payload: { location_id: null, channel: "facebook", config: { page_id: "111" }, secrets: { page_token: "fb-secret-token" } } });
+    expect(save.statusCode).toBe(200);
+    const list = (await app.inject({ url: "/api/connections", headers: { cookie: adminCookie } })).json();
+    expect(JSON.stringify(list)).not.toContain("fb-secret-token"); // secrets never leave the server
+    const res = await app.inject({ method: "POST", url: "/api/posts", headers: { cookie: adminCookie },
+      payload: { location_id: bexleyId, title: "Welcome", body: "All are welcome", channels: ["facebook"], action: "publish_now" } });
+    const d = res.json().deliveries[0];
+    expect(d.status).toBe("sent");
+    expect(d.external_url).toBe("https://www.facebook.com/111_333");
+  });
+});
+
+describe("WhatsApp: JOIN, keywords and the free daily loop", () => {
+  beforeAll(async () => {
+    const res = await app.inject({ method: "PUT", url: "/api/connections", headers: { cookie: adminCookie },
+      payload: { location_id: null, channel: "whatsapp", config: { phone_number_id: "PNID", display_number: "447868630451" }, secrets: { access_token: "wa-token", app_secret: APP_SECRET, verify_token: "verify-me" } } });
+    expect(res.statusCode).toBe(200);
+  });
+
+  it("answers Meta's webhook verification", async () => {
+    const ok = await app.inject({ url: "/webhooks/whatsapp?hub.mode=subscribe&hub.verify_token=verify-me&hub.challenge=42" });
+    expect(ok.body).toBe("42");
+    expect((await app.inject({ url: "/webhooks/whatsapp?hub.mode=subscribe&hub.verify_token=wrong&hub.challenge=42" })).statusCode).toBe(403);
+  });
+
+  it("refuses webhooks without a valid signature", async () => {
+    const res = await app.inject({ method: "POST", url: "/webhooks/whatsapp", payload: { entry: [] }, headers: { "x-hub-signature-256": "sha256=00" } });
+    expect(res.statusCode).toBe(401);
+  });
+
+  it("JOIN BEXLEY creates a consented member and replies", async () => {
+    calls.length = 0;
+    expect((await waWebhook("447700900123", { type: "text", text: { body: "JOIN BEXLEY" } })).statusCode).toBe(200);
+    await settle();
+    const m = (await db.query(`select m.*, l.code from members m join locations l on l.id = m.location_id where phone_e164 = '447700900123'`)).rows[0];
+    expect(m.code).toBe("BEXLEY");
+    expect(m.consent_source).toBe("whatsapp_join");
+    expect(calls.some((c) => c.body?.to === "447700900123" && c.body?.text?.body.includes("Welcome"))).toBe(true);
+  });
+
+  it("does not reply to ordinary conversation (it is the pastor's number)", async () => {
+    calls.length = 0;
+    await waWebhook("447700900123", { type: "text", text: { body: "Good morning Pastor, how are you?" } });
+    await settle();
+    expect(calls).toHaveLength(0);
+  });
+
+  it("PRAY saves a private prayer request", async () => {
+    await waWebhook("447700900123", { type: "text", text: { body: "PRAY for my exams" } });
+    await settle();
+    const list = (await app.inject({ url: "/api/prayer-requests", headers: { cookie: adminCookie } })).json();
+    expect(list[0].request).toBe("for my exams");
+  });
+
+  it("sends event reminders free to active members, with a Join button that returns the link", async () => {
+    const ev = (await db.query(`select id, starts_at from events where title = 'Morning prayer'`)).rows[0];
+    // Pretend it is 05:30 on a weekday morning: the 30-minute reminder is due.
+    const occ = new Date("2026-12-02T06:00:00Z");
+    // The free-window check runs at real send time, so the member must have messaged recently in real time
+    // (a fixed past date would make this test fail once that date is more than 24 hours ago).
+    await db.query(`update members set last_inbound_at = $1 where phone_e164 = '447700900123'`, [new Date()]);
+    calls.length = 0;
+    const made = await createEventReminders(deps, new Date(occ.getTime() - 30 * 60_000));
+    expect(made).toBe(1);
+    // Running again does not duplicate it.
+    expect(await createEventReminders(deps, new Date(occ.getTime() - 29 * 60_000))).toBe(0);
+    await tick(deps, new Date(occ.getTime() - 29 * 60_000));
+    const sent = calls.find((c) => c.body?.type === "interactive");
+    expect(sent?.body.to).toBe("447700900123");
+    const buttons = sent?.body.interactive.action.buttons;
+    expect(buttons[0].reply.id).toBe(`JOIN_EVENT:${ev.id}`);
+
+    calls.length = 0;
+    await waWebhook("447700900123", { type: "interactive", interactive: { button_reply: { id: `JOIN_EVENT:${ev.id}`, title: "Join" } } });
+    await settle();
+    expect(calls.find((c) => c.body?.to === "447700900123")?.body.text.body).toContain("https://zoom.us/j/123");
+  });
+
+  it("STOP opts the member out", async () => {
+    await waWebhook("447700900123", { type: "text", text: { body: "STOP" } });
+    await settle();
+    const m = (await db.query(`select opted_out_at from members where phone_e164 = '447700900123'`)).rows[0];
+    expect(m.opted_out_at).not.toBeNull();
+  });
+});
+
+describe("live alerts and memory verse", () => {
+  it("creates a 'We're live' post when the website says the webcast started", async () => {
+    await tick(deps);
+    const p = (await db.query(`select * from posts where source = 'live_alert'`)).rows[0];
+    expect(p.link_url).toBe("https://www.youtube.com/watch?v=abc123XYZ");
+  });
+
+  it("adds a manual memory verse with a card image and schedules it on approval", async () => {
+    const v = (await app.inject({ method: "POST", url: "/api/verses", headers: { cookie: adminCookie },
+      payload: { reference: "1 Corinthians 15:57", verse_text: "Thanks be to God, which giveth us the victory through our Lord Jesus Christ." } })).json();
+    expect(v.image_id).toBeTruthy();
+    const img = await app.inject({ url: `/media/${v.image_id}` });
+    expect(img.headers["content-type"]).toBe("image/png");
+    const ok = (await app.inject({ method: "POST", url: `/api/verses/${v.id}/approve`, headers: { cookie: adminCookie }, payload: {} })).json();
+    const post = (await db.query(`select * from posts where id = $1`, [ok.post_id])).rows[0];
+    expect(post.status).toBe("scheduled");
+    expect(post.image_id).toBe(v.image_id);
+  });
+});
+
+describe("dashboard and GDPR", () => {
+  it("summarises the week", async () => {
+    const d = (await app.inject({ url: "/api/dashboard", headers: { cookie: adminCookie } })).json();
+    expect(d.pendingApprovals).toBeGreaterThanOrEqual(1);
+    expect(d.upcoming.length).toBeGreaterThan(0);
+  });
+
+  it("erases a member completely on request", async () => {
+    const m = (await db.query(`select id from members where phone_e164 = '447700900123'`)).rows[0];
+    expect((await app.inject({ method: "DELETE", url: `/api/members/${m.id}`, headers: { cookie: adminCookie } })).statusCode).toBe(200);
+    expect((await db.query(`select count(*)::int n from prayer_requests`)).rows[0].n).toBe(0);
+    expect((await db.query(`select count(*)::int n from inbound_messages where from_phone = '447700900123'`)).rows[0].n).toBe(0);
+  });
+});

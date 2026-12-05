@@ -1,0 +1,108 @@
+import { caption } from "../lib/format.js";
+import { isWindowOpen } from "../lib/messaging.js";
+import { callJson, ChannelError, type ChannelPlugin, type Connection } from "./types.js";
+
+// WhatsApp Cloud API (Meta). Works with the pastor's existing number through
+// "Coexistence". Messages go only to members whose free 24-hour window is open.
+
+function base(conn: Connection): string {
+  const version = conn.config.api_version || "v21.0";
+  if (!conn.config.phone_number_id) throw new ChannelError("WhatsApp phone number ID is missing");
+  return `https://graph.facebook.com/${version}/${conn.config.phone_number_id}/messages`;
+}
+
+async function send(f: typeof fetch, conn: Connection, payload: Record<string, unknown>): Promise<string | undefined> {
+  if (!conn.secrets.access_token) throw new ChannelError("WhatsApp access token is missing");
+  const data = await callJson<{ messages?: { id: string }[] }>(f, base(conn), {
+    method: "POST",
+    headers: { Authorization: `Bearer ${conn.secrets.access_token}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ messaging_product: "whatsapp", recipient_type: "individual", ...payload }),
+  });
+  return data?.messages?.[0]?.id;
+}
+
+export function sendText(f: typeof fetch, conn: Connection, to: string, text: string) {
+  return send(f, conn, { to, type: "text", text: { body: text, preview_url: true } });
+}
+
+/** Up to 3 quick-reply buttons; tapping one counts as a reply and reopens the free window. */
+export function sendButtons(f: typeof fetch, conn: Connection, to: string, body: string, buttons: { id: string; title: string }[], header?: { type: "image" | "video"; link: string } | null) {
+  return send(f, conn, {
+    to,
+    type: "interactive",
+    interactive: {
+      type: "button",
+      ...(header ? { header: { type: header.type, [header.type]: { link: header.link } } } : {}),
+      body: { text: body.slice(0, 1024) },
+      action: { buttons: buttons.slice(0, 3).map((b) => ({ type: "reply", reply: { id: b.id.slice(0, 256), title: b.title.slice(0, 20) } })) },
+    },
+  });
+}
+
+export function sendVideo(f: typeof fetch, conn: Connection, to: string, videoUrl: string, text: string) {
+  return send(f, conn, { to, type: "video", video: { link: videoUrl, caption: text.slice(0, 1024) } });
+}
+
+export function sendImage(f: typeof fetch, conn: Connection, to: string, imageUrl: string, text: string) {
+  return send(f, conn, { to, type: "image", image: { link: imageUrl, caption: text.slice(0, 1024) } });
+}
+
+export const whatsapp: ChannelPlugin = {
+  key: "whatsapp",
+  label: "WhatsApp",
+  howToConnect:
+    "In Meta Business Manager, connect the church number to the WhatsApp Cloud API (choose Coexistence to keep using the WhatsApp Business app). Copy the Phone number ID, a permanent System User token and the App secret here. Set the webhook URL shown below in the Meta app.",
+  configFields: [
+    { key: "phone_number_id", label: "Phone number ID", placeholder: "e.g. 123456789012345" },
+    { key: "display_number", label: "WhatsApp number (shown to members)", placeholder: "e.g. 447868630451" },
+    { key: "api_version", label: "Graph API version", placeholder: "v21.0" },
+  ],
+  secretFields: [
+    { key: "access_token", label: "System User access token" },
+    { key: "app_secret", label: "App secret (checks webhook signatures)" },
+    { key: "verify_token", label: "Webhook verify token (any phrase you choose)" },
+  ],
+
+  async publish(ctx, { post, imageUrl, video }) {
+    const lists = post.audience_lists.length ? post.audience_lists : ["everyone"];
+    const members = (await ctx.db.query(
+      `select phone_e164, last_inbound_at from members
+        where opted_out_at is null and consent_at is not null
+          and ($1::uuid is null or location_id = $1)
+          and lists && $2::text[]`,
+      [post.location_id, lists],
+    )).rows as { phone_e164: string; last_inbound_at: Date | null }[];
+
+    const open = members.filter((m) => isWindowOpen(m.last_inbound_at));
+    const text = caption(post, "whatsapp");
+    let sent = 0;
+    const errors: string[] = [];
+    for (const m of open) {
+      try {
+        const header = video ? { type: "video" as const, link: video.url } : imageUrl ? { type: "image" as const, link: imageUrl } : null;
+        if (post.whatsapp_buttons?.length) await sendButtons(ctx.fetch, ctx.connection, m.phone_e164, text, post.whatsapp_buttons, header);
+        else if (video) await sendVideo(ctx.fetch, ctx.connection, m.phone_e164, video.url, text);
+        else if (imageUrl) await sendImage(ctx.fetch, ctx.connection, m.phone_e164, imageUrl, text);
+        else await sendText(ctx.fetch, ctx.connection, m.phone_e164, text);
+        sent++;
+      } catch (e) {
+        errors.push((e as Error).message);
+      }
+    }
+    const skipped = members.length - open.length;
+    const detail = `${sent} sent free · ${skipped} outside the 24-hour window (they still get calendar alerts)` +
+      (errors.length ? ` · ${errors.length} failed: ${errors[0]}` : "");
+    if (open.length > 0 && sent === 0) return { status: "failed", detail, recipients: 0 };
+    return { status: sent > 0 ? "sent" : "skipped", detail, recipients: sent };
+  },
+
+  async test(ctx) {
+    const version = ctx.connection.config.api_version || "v21.0";
+    const data = await callJson<{ display_phone_number?: string; verified_name?: string }>(
+      ctx.fetch,
+      `https://graph.facebook.com/${version}/${ctx.connection.config.phone_number_id}?fields=display_phone_number,verified_name`,
+      { headers: { Authorization: `Bearer ${ctx.connection.secrets.access_token}` } },
+    );
+    return `Connected to ${data.verified_name ?? "WhatsApp"} (${data.display_phone_number ?? "number"})`;
+  },
+};
