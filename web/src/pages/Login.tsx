@@ -28,6 +28,13 @@ export default function LoginPage() {
         <h1 className="text-3xl font-bold text-plum">AFM Connect</h1>
         <p className="text-muted mt-1 mb-6">Apostolic Faith Mission UK · communications back office</p>
         {urlError && <div className="mb-4"><ErrorNote error={new Error(urlError)} /></div>}
+        {cfg.isLoading && <p className="text-muted">Connecting…</p>}
+        {cfg.isError && (
+          <div className="text-left rounded-xl bg-gold-soft text-gold-dark text-sm p-3">
+            <b>Can't reach the AFM Connect server.</b> If this page is on Vercel, check that <code>vercel.json</code> points
+            at your Railway address, and that <code>/health</code> on the Railway address shows <code>{'{"ok":true}'}</code>.
+          </div>
+        )}
         {cfg.data?.mode === "entra" && (
           <a className="btn-primary w-full py-3 text-base" href="/auth/login">
             <svg width="18" height="18" viewBox="0 0 21 21" aria-hidden><rect width="10" height="10" fill="#F25022" /><rect x="11" width="10" height="10" fill="#7FBA00" /><rect y="11" width="10" height="10" fill="#00A4EF" /><rect x="11" y="11" width="10" height="10" fill="#FFB900" /></svg>
