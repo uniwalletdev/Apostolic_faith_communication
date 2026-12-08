@@ -16,7 +16,7 @@ import { createStorage, type Storage } from "./storage.js";
 import { sermonRoutes } from "./routes/sermons.js";
 
 export function buildApp(deps: Omit<Deps, "log" | "storage"> & { storage?: Storage }, opts: { logger?: boolean } = {}): { app: FastifyInstance; deps: Deps } {
-  const app = Fastify({ logger: opts.logger ?? false, trustProxy: true, bodyLimit: 2 * 1024 * 1024, maxParamLength: 2000 });
+  const app = Fastify({ logger: opts.logger ?? false, trustProxy: true, bodyLimit: 2 * 1024 * 1024, routerOptions: { maxParamLength: 2000 } });
   const full: Deps = { ...deps, storage: deps.storage ?? createStorage(deps.cfg), log: { info: (o, m) => app.log.info(o, m), error: (o, m) => app.log.error(o, m) } };
 
   // Keep the raw body so the WhatsApp webhook signature can be checked.
