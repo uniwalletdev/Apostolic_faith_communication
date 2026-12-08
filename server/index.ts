@@ -1,19 +1,35 @@
 import { buildApp } from "./app.js";
-import { loadConfig } from "./config.js";
-import { createPool, migrate } from "./db.js";
+import { ConfigError, configWarnings, loadConfig, type Config } from "./config.js";
+import { createPool, migrate, waitForDatabase } from "./db.js";
+import { firstRunSetup } from "./seed.js";
 import { runNextJob } from "./services/jobs.js";
 import { tick } from "./services/worker.js";
 
 // Starts AFM Connect: applies database updates, serves the back office and
 // runs the scheduler. One process does everything, which keeps hosting simple.
 
-const cfg = loadConfig();
+let cfg: Config;
+try {
+  cfg = loadConfig();
+} catch (e) {
+  // A readable list of what to fix, rather than a stack trace.
+  console.error(e instanceof ConfigError ? e.message : e);
+  process.exit(1);
+}
 const db = createPool(cfg.databaseUrl, cfg.databaseSsl);
-await migrate(db);
+try {
+  await waitForDatabase(db);
+  await migrate(db);
+  for (const step of await firstRunSetup(db, { adminEmail: process.env.ADMIN_EMAIL })) console.log(`First-run setup: ${step}`);
+} catch (e) {
+  console.error((e as Error).message);
+  process.exit(1);
+}
 
 const { app, deps } = buildApp({ db, cfg, fetch }, { logger: true });
 await app.listen({ port: cfg.port, host: "0.0.0.0" });
-app.log.info(`AFM Connect running at ${cfg.publicBaseUrl} (sign-in: ${cfg.authMode})`);
+app.log.info(`AFM Connect running at ${cfg.publicBaseUrl} (sign-in: ${cfg.authMode}; files: ${cfg.storage.driver === "s3" ? "S3 bucket " + cfg.storage.s3.bucket : cfg.storage.dir}; media address: ${cfg.mediaBaseUrl})`);
+for (const w of configWarnings(cfg)) app.log.warn(w);
 
 if (cfg.runWorker) {
   let running = false;

@@ -20,39 +20,61 @@ The quickest way to get AFM Connect live for a pilot, before handing it to the c
 
 ## 1. Railway
 
-1. Create a project at railway.com → **Deploy from GitHub repo** → this repository.
-2. In the service's **Settings**:
-   - **Root Directory:** leave empty (Railway uses `railway.json` and the Dockerfile at the repo root).
-   - **Networking → Generate Domain** (e.g. `afm-connect-production.up.railway.app`).
-3. **+ New → Database → PostgreSQL** in the same project.
-4. **+ New → Volume**, attach it to the service, mount path **`/data`** (sermon videos and clips live here).
-   Pick a size for a few months of sermons (a 1-hour 1080p sermon is roughly 1–3 GB; clips are ~10 MB each).
-5. Service **Variables** (use "Add Reference" for the database):
+1. Create a project at railway.com → **Deploy from GitHub repo** → this repository, branch **main**.
+   Railway reads `railway.json`: it builds the Dockerfile, checks `/health`, keeps the service awake and only
+   redeploys when app files change (not docs).
+2. **+ New → Database → PostgreSQL** in the same project.
+3. On the app service: **Settings → Networking → Generate Domain**
+   (e.g. `afm-connect-production.up.railway.app`).
+4. Right-click the app service → **Attach volume** (or **+ New → Volume**), mount path **`/data`**.
+   Sermon videos and clips live here. Without it they are lost at every deploy (the log warns about this).
+   A 1-hour 1080p sermon is roughly 1–3 GB; clips are ~10 MB each.
+5. Variables. On your computer, run:
+   ```bash
+   npm run railway:env -- you@example.com
+   ```
+   It prints the variables with fresh random secrets. Paste them into the service's **Variables → Raw Editor**.
+   Save a copy of `ENCRYPTION_KEY` in a password manager. That's all a first deploy needs:
 
 | Variable | Value |
 |---|---|
-| `DATABASE_URL` | `${{Postgres.DATABASE_URL}}` |
 | `NODE_ENV` | `production` |
-| `PUBLIC_BASE_URL` | the address people use: the Vercel domain, or the Railway domain if not using Vercel |
-| `MEDIA_BASE_URL` | the **Railway** domain, e.g. `https://afm-connect-production.up.railway.app` |
-| `SESSION_SECRET` | a long random string (`openssl rand -base64 48`) |
+| `DATABASE_URL` | `${{Postgres.DATABASE_URL}}` (a reference to the database service) |
+| `SESSION_SECRET` | a long random string |
 | `ENCRYPTION_KEY` | another long random string. **Keep a copy safe; never change it.** |
-| `AUTH_MODE` | `entra` |
-| `ENTRA_TENANT_ID` | the church tenant ID, or `organizations` (see step 3 below) |
-| `ENTRA_CLIENT_ID` / `ENTRA_CLIENT_SECRET` | from the app registration |
-| `ALLOWED_EMAIL_DOMAIN` | `apostolicfaith.org.uk` |
-| `STORAGE_DIR` | `/data/files` (already the default in the image) |
-| `ANTHROPIC_API_KEY` | optional: lets Claude pick sermon moments |
-| `TRANSCRIBE_API_KEY` | optional: automatic transcripts (OpenAI); or upload YouTube captions instead |
+| `ADMIN_EMAIL` | the first national admin. Applied at start-up while there is no admin yet |
+| `AUTH_MODE` + `PILOT_PASSWORD` | `pilot` and a 16+ character password, to try it out (see below); or `entra` with the `ENTRA_*` values (section 2) |
 
-   To test before Microsoft sign-in is ready, see **Testing with any email** below: use `AUTH_MODE=pilot`
-   and `PILOT_PASSWORD` instead of the `ENTRA_*` variables.
+   **Filled in automatically on Railway**, so leave them out:
 
-6. Deploy. Database tables are created automatically. Open the service **Shell** (or `railway ssh`) once:
-   ```bash
-   ADMIN_EMAIL=you@apostolicfaith.org.uk node dist/server/cli.js seed
+| Variable | Comes from |
+|---|---|
+| `PUBLIC_BASE_URL` | the Railway domain (`RAILWAY_PUBLIC_DOMAIN`). Set it yourself only when people use another domain (Vercel or your own) |
+| `MEDIA_BASE_URL` | the Railway domain. Platforms download clips from here |
+| `STORAGE_DIR` | the volume: `<mount path>/files` |
+| `PORT` | Railway |
+
+   Web addresses can be written with or without `https://` and a trailing `/`.
+
+   Optional: `ANTHROPIC_API_KEY` (Claude picks sermon moments), `TRANSCRIBE_API_KEY` (automatic transcripts),
+   `ALLOWED_EMAIL_DOMAIN` (default `apostolicfaith.org.uk`).
+
+6. Deploy. At start-up AFM Connect waits for the database, creates the tables, adds the starting
+   locations on an empty database and makes `ADMIN_EMAIL` a national admin. No shell commands needed.
+   If a setting is missing or wrong, the deploy log lists **every** problem at once, for example:
    ```
-7. Check `https://<railway-domain>/health` returns `{"ok":true}`.
+   AFM Connect can't start: its settings need attention.
+     - SESSION_SECRET is missing: a long random string (openssl rand -base64 48)
+     - AUTH_MODE=entra (Microsoft sign-in) needs ENTRA_TENANT_ID, ENTRA_CLIENT_ID, ENTRA_CLIENT_SECRET. ...
+   ```
+7. Check `https://<railway-domain>/health` returns `{"ok":true}`. To check settings and the database from the
+   service **Shell** without changing anything: `node dist/server/cli.js check`.
+
+To add more admins later, use **Staff & roles** in the back office, or from the Shell:
+`ADMIN_EMAIL=someone@apostolicfaith.org.uk node dist/server/cli.js seed`.
+
+If you connect to Railway's database from **outside** Railway (its public TCP proxy address), set
+`DATABASE_SSL=no-verify`. Inside Railway (the `${{Postgres.DATABASE_URL}}` reference) leave it unset.
 
 Keep **one** replica to start: video work runs inside it. If you later need more, run a second service from the
 same repo with `RUN_JOBS=true`, set `RUN_JOBS=false` on the web service, and give both the same storage
@@ -67,7 +89,7 @@ For a trial run with your own email address, before the church's Microsoft accou
 | `AUTH_MODE` | `pilot` |
 | `PILOT_PASSWORD` | a long random password, at least 16 characters (`openssl rand -base64 24`) |
 
-Leave out the `ENTRA_*` variables. Run the seed with your own email as `ADMIN_EMAIL` (any domain), then sign in
+Leave out the `ENTRA_*` variables. Set `ADMIN_EMAIL` to your own email (any domain), then sign in
 with that email and the test password. Add other testers on the **Staff & roles** page with any email; they use the same
 password. After 5 wrong attempts an email is locked for 15 minutes.
 
@@ -102,6 +124,7 @@ Staff sign in with their @apostolicfaith.org.uk Microsoft account.
    Vercel reads `vercel.json` (build `npm run build:web`, output `dist/web`). No variables needed.
 3. Add your domain (e.g. `connect.apostolicfaith.org.uk`) under **Domains**.
 4. On Railway set `PUBLIC_BASE_URL` to that domain, and use it in the Entra redirect URI.
+   Leave `MEDIA_BASE_URL` unset: it stays on the Railway domain, which big uploads and platforms need.
 
 Sign-in cookies, the calendar feed and JOIN links all work through the Vercel domain.
 

@@ -7,8 +7,27 @@ import path from "node:path";
 export type Db = pg.Pool;
 export type Queryable = pg.Pool | pg.PoolClient;
 
-export function createPool(url: string, ssl: boolean): pg.Pool {
-  return new pg.Pool({ connectionString: url, ssl: ssl ? { rejectUnauthorized: true } : undefined, max: 10 });
+export function createPool(url: string, ssl: boolean | "no-verify"): pg.Pool {
+  const tls = ssl === "no-verify" ? { rejectUnauthorized: false } : ssl ? { rejectUnauthorized: true } : undefined;
+  return new pg.Pool({ connectionString: url, ssl: tls, max: 10 });
+}
+
+/**
+ * Waits for the database to answer. On a fresh deploy (Railway, Azure, docker compose)
+ * the app can start a few seconds before the database or the private network is ready.
+ */
+export async function waitForDatabase(pool: pg.Pool, log: (m: string) => void = console.log, attempts = 15): Promise<void> {
+  for (let i = 1; ; i++) {
+    try {
+      await pool.query("select 1");
+      return;
+    } catch (e) {
+      const why = (e as Error).message || String(e);
+      if (i >= attempts) throw new Error(`Can't reach the database after ${attempts} tries: ${why}. Check DATABASE_URL (and DATABASE_SSL).`);
+      log(`Waiting for the database (try ${i} of ${attempts}): ${why}`);
+      await new Promise((r) => setTimeout(r, Math.min(2000 * i, 10000)));
+    }
+  }
 }
 
 export async function tx<T>(pool: pg.Pool, fn: (c: pg.PoolClient) => Promise<T>): Promise<T> {
