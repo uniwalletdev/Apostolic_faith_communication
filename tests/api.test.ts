@@ -1,4 +1,5 @@
 import { createHmac } from "node:crypto";
+import { deflateRawSync } from "node:zlib";
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { buildApp } from "../server/app.js";
@@ -48,7 +49,15 @@ function waWebhook(from: string, msg: Record<string, unknown>) {
   return app.inject({ method: "POST", url: "/webhooks/whatsapp", payload, headers: { "content-type": "application/json", "x-hub-signature-256": sig } });
 }
 
-const settle = () => new Promise((r) => setTimeout(r, 150));
+
+/** Webhooks are handled after Meta gets its reply, so wait until the effect shows (slow CI machines included). */
+async function eventually<T>(check: () => Promise<T> | T, timeoutMs = 5000): Promise<T> {
+  const end = Date.now() + timeoutMs;
+  for (;;) {
+    try { return await check(); }
+    catch (e) { if (Date.now() > end) throw e; await new Promise((r) => setTimeout(r, 50)); }
+  }
+}
 
 beforeAll(async () => {
   db = createPool(TEST_DB, false);
@@ -176,34 +185,35 @@ describe("WhatsApp: JOIN, keywords and the free daily loop", () => {
   it("JOIN BEXLEY creates a consented member and replies", async () => {
     calls.length = 0;
     expect((await waWebhook("447700900123", { type: "text", text: { body: "JOIN BEXLEY" } })).statusCode).toBe(200);
-    await settle();
-    const m = (await db.query(`select m.*, l.code from members m join locations l on l.id = m.location_id where phone_e164 = '447700900123'`)).rows[0];
-    expect(m.code).toBe("BEXLEY");
-    expect(m.consent_source).toBe("whatsapp_join");
-    expect(calls.some((c) => c.body?.to === "447700900123" && c.body?.text?.body.includes("Welcome"))).toBe(true);
+    await eventually(async () => {
+      const m = (await db.query(`select m.*, l.code from members m join locations l on l.id = m.location_id where phone_e164 = '447700900123'`)).rows[0];
+      expect(m?.code).toBe("BEXLEY");
+      expect(m.consent_source).toBe("whatsapp_join");
+      expect(calls.some((c) => c.body?.to === "447700900123" && c.body?.text?.body.includes("Welcome"))).toBe(true);
+    });
   });
 
   it("does not reply to ordinary conversation (it is the pastor's number)", async () => {
     calls.length = 0;
     await waWebhook("447700900123", { type: "text", text: { body: "Good morning Pastor, how are you?" } });
-    await settle();
+    await new Promise((r) => setTimeout(r, 600));
     expect(calls).toHaveLength(0);
   });
 
   it("PRAY saves a private prayer request", async () => {
     await waWebhook("447700900123", { type: "text", text: { body: "PRAY for my exams" } });
-    await settle();
-    const list = (await app.inject({ url: "/api/prayer-requests", headers: { cookie: adminCookie } })).json();
-    expect(list[0].request).toBe("for my exams");
+    await eventually(async () => {
+      const list = (await app.inject({ url: "/api/prayer-requests", headers: { cookie: adminCookie } })).json();
+      expect(list[0]?.request).toBe("for my exams");
+    });
   });
 
   it("sends event reminders free to active members, with a Join button that returns the link", async () => {
     const ev = (await db.query(`select id, starts_at from events where title = 'Morning prayer'`)).rows[0];
     // Pretend it is 05:30 on a weekday morning: the 30-minute reminder is due.
     const occ = new Date("2026-12-02T06:00:00Z");
-    // The free-window check runs at real send time, so the member must have messaged recently in real time
-    // (a fixed past date would make this test fail once that date is more than 24 hours ago).
-    await db.query(`update members set last_inbound_at = $1 where phone_e164 = '447700900123'`, [new Date()]);
+    // The member tapped recently (real clock), so the free 24-hour window is open when the reminder is sent.
+    await db.query(`update members set last_inbound_at = now() where phone_e164 = '447700900123'`);
     calls.length = 0;
     const made = await createEventReminders(deps, new Date(occ.getTime() - 30 * 60_000));
     expect(made).toBe(1);
@@ -217,15 +227,15 @@ describe("WhatsApp: JOIN, keywords and the free daily loop", () => {
 
     calls.length = 0;
     await waWebhook("447700900123", { type: "interactive", interactive: { button_reply: { id: `JOIN_EVENT:${ev.id}`, title: "Join" } } });
-    await settle();
-    expect(calls.find((c) => c.body?.to === "447700900123")?.body.text.body).toContain("https://zoom.us/j/123");
+    await eventually(() => expect(calls.find((c) => c.body?.to === "447700900123")?.body.text.body).toContain("https://zoom.us/j/123"));
   });
 
   it("STOP opts the member out", async () => {
     await waWebhook("447700900123", { type: "text", text: { body: "STOP" } });
-    await settle();
-    const m = (await db.query(`select opted_out_at from members where phone_e164 = '447700900123'`)).rows[0];
-    expect(m.opted_out_at).not.toBeNull();
+    await eventually(async () => {
+      const m = (await db.query(`select opted_out_at from members where phone_e164 = '447700900123'`)).rows[0];
+      expect(m.opted_out_at).not.toBeNull();
+    });
   });
 });
 
@@ -263,6 +273,79 @@ describe("dashboard and GDPR", () => {
     expect((await db.query(`select count(*)::int n from inbound_messages where from_phone = '447700900123'`)).rows[0].n).toBe(0);
   });
 });
+
+describe("importing members from a spreadsheet", () => {
+  it("reads an Excel file, guesses the columns, and imports without re-subscribing anyone who said STOP", async () => {
+    const xlsx = makeXlsx([["First name", "Surname", "Mobile", "Email"], ["Grace", "Adeyemi", 7700900501, "grace@example.com"], ["Tunde", "Bello", "+44 7700 900502", ""], ["No", "Number", "", ""], ["Repeat", "Person", "07700900501", ""], ["Stopped", "Before", "07700 900503", ""]]);
+    await db.query(`insert into members (phone_e164, opted_out_at) values ('447700900503', now())`);
+    const read = await app.inject({ method: "POST", url: "/api/members/import/read", headers: { cookie: adminCookie }, payload: { filename: "members.xlsx", data: xlsx.toString("base64") } });
+    expect(read.statusCode).toBe(200);
+    const { rows, guess } = read.json();
+    expect(guess).toMatchObject({ hasHeader: true, first: 0, last: 1, phone: 2, email: 3, name: -1 });
+    expect(rows[1]).toEqual(["Grace", "Adeyemi", "7700900501", "grace@example.com"]);
+
+    const members = rows.slice(1).map((r: string[], i: number) => ({ row: i + 2, name: `${r[0]} ${r[1]}`, phone: r[2], email: r[3] }));
+    const res = await app.inject({ method: "POST", url: "/api/members/import", headers: { cookie: adminCookie }, payload: { location_id: bexleyId, lists: ["everyone", "youth"], consent_confirmed: true, members } });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toMatchObject({ added: 2, updated: 0, opted_out: 1, duplicates: 1, invalid: [{ row: 4, reason: "no number" }] });
+    const grace = (await db.query(`select name, email, lists, consent_source from members where phone_e164 = '447700900501'`)).rows[0];
+    expect(grace).toEqual({ name: "Grace Adeyemi", email: "grace@example.com", lists: ["everyone", "youth"], consent_source: "admin" });
+    expect((await db.query(`select opted_out_at from members where phone_e164 = '447700900503'`)).rows[0].opted_out_at).not.toBeNull();
+    const log = (await db.query(`select detail from audit_log where action = 'import' order by created_at desc limit 1`)).rows[0].detail;
+    expect(JSON.stringify(log)).not.toContain("Grace");
+  });
+
+  it("reads CSV and phone contacts, and explains old .xls files", async () => {
+    const csv = Buffer.from('Name;Phone\n"Smith, Ann";07700 900601\n');
+    const r1 = (await app.inject({ method: "POST", url: "/api/members/import/read", headers: { cookie: adminCookie }, payload: { filename: "list.csv", data: csv.toString("base64") } })).json();
+    expect(r1.rows).toEqual([["Name", "Phone"], ["Smith, Ann", "07700 900601"]]);
+    const vcf = Buffer.from("BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Ruth Okafor\r\nTEL;TYPE=CELL:+447700900602\r\nEND:VCARD\r\n");
+    const r2 = (await app.inject({ method: "POST", url: "/api/members/import/read", headers: { cookie: adminCookie }, payload: { filename: "contacts.vcf", data: vcf.toString("base64") } })).json();
+    expect(r2.rows[1]).toEqual(["Ruth Okafor", "+447700900602", ""]);
+    const xls = Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1, 0, 0]);
+    const r3 = await app.inject({ method: "POST", url: "/api/members/import/read", headers: { cookie: adminCookie }, payload: { filename: "old.xls", data: xls.toString("base64") } });
+    expect(r3.statusCode).toBe(400);
+    expect(r3.json().error).toMatch(/Save As/);
+  });
+
+  it("does not let a media volunteer import members", async () => {
+    const media = await login("media.peckham@apostolicfaith.org.uk");
+    const res = await app.inject({ method: "POST", url: "/api/members/import", headers: { cookie: media }, payload: { location_id: peckhamId, consent_confirmed: true, members: [{ row: 2, phone: "07700900700" }] } });
+    expect(res.statusCode).toBe(403);
+  });
+});
+
+/** A minimal real .xlsx (zip of XML, deflated) like Excel writes: shared strings and numeric cells. */
+function makeXlsx(rows: (string | number)[][]): Buffer {
+  const strings: string[] = [];
+  const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;");
+  const sheetRows = rows.map((r, ri) => `<row r="${ri + 1}">${r.map((v, ci) => {
+    const ref = String.fromCharCode(65 + ci) + (ri + 1);
+    if (v === "") return "";
+    if (typeof v === "number") return `<c r="${ref}"><v>${v}</v></c>`;
+    strings.push(v);
+    return `<c r="${ref}" t="s"><v>${strings.length - 1}</v></c>`;
+  }).join("")}</row>`).join("");
+  const files: Record<string, string> = {
+    "[Content_Types].xml": `<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"/>`,
+    "xl/workbook.xml": `<?xml version="1.0"?><workbook xmlns:r="r"><sheets><sheet name="Members" sheetId="1" r:id="rId1"/></sheets></workbook>`,
+    "xl/_rels/workbook.xml.rels": `<?xml version="1.0"?><Relationships><Relationship Id="rId1" Type="worksheet" Target="worksheets/sheet1.xml"/></Relationships>`,
+    "xl/sharedStrings.xml": `<?xml version="1.0"?><sst>${strings.map((s) => `<si><t>${esc(s)}</t></si>`).join("")}</sst>`,
+    "xl/worksheets/sheet1.xml": `<?xml version="1.0"?><worksheet><sheetData>${sheetRows}</sheetData></worksheet>`,
+  };
+  const locals: Buffer[] = [], central: Buffer[] = [];
+  let offset = 0;
+  for (const [name, text] of Object.entries(files)) {
+    const raw = Buffer.from(text), comp = deflateRawSync(raw), n = Buffer.from(name);
+    const lh = Buffer.alloc(30); lh.writeUInt32LE(0x04034b50, 0); lh.writeUInt16LE(8, 8); lh.writeUInt32LE(comp.length, 18); lh.writeUInt32LE(raw.length, 22); lh.writeUInt16LE(n.length, 26);
+    const ch = Buffer.alloc(46); ch.writeUInt32LE(0x02014b50, 0); ch.writeUInt16LE(8, 10); ch.writeUInt32LE(comp.length, 20); ch.writeUInt32LE(raw.length, 24); ch.writeUInt16LE(n.length, 28); ch.writeUInt32LE(offset, 42);
+    locals.push(lh, n, comp); central.push(ch, n);
+    offset += 30 + n.length + comp.length;
+  }
+  const cd = Buffer.concat(central);
+  const end = Buffer.alloc(22); end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(Object.keys(files).length, 8); end.writeUInt16LE(Object.keys(files).length, 10); end.writeUInt32LE(cd.length, 12); end.writeUInt32LE(offset, 16);
+  return Buffer.concat([...locals, cd, end]);
+}
 
 describe("Test sign-in (AUTH_MODE=pilot)", () => {
   const PASSWORD = "a-long-test-password-123";

@@ -3,10 +3,12 @@
 @tailwind utilities;
 
 body { @apply bg-plum-50 text-ink font-sans antialiased; }
-h1, h2, h3, .font-serif { font-family: Cambria, Caladea, Georgia, serif; }
+html, body { overflow-x: hidden; }
+img, video { max-width: 100%; }
+h1, h2, h3, .font-serif { font-family: "Futura PT", "Century Gothic", Jost, "Trebuchet MS", sans-serif; }
 
 @layer components {
-  .card { @apply bg-white rounded-2xl shadow-card p-5; }
+  .card { @apply bg-white rounded-2xl shadow-card p-4 sm:p-5 min-w-0; }
   .btn { @apply inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2 text-sm font-bold transition disabled:opacity-50 disabled:cursor-not-allowed; }
   .btn-primary { @apply btn bg-plum-500 text-white hover:bg-plum-600; }
   .btn-gold { @apply btn bg-gold text-plum hover:brightness-95; }

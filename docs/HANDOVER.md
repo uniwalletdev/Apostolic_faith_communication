@@ -6,7 +6,7 @@ AFM Connect is built so the church can own and run it completely. Use this check
 
 | Item | Should be owned by | Done |
 |---|---|---|
-| Source code (GitHub repository) | Church GitHub organisation (transfer the repo, or push this repository to a church repo) | ☐ |
+| Source code (GitHub repository) | Church GitHub organisation (transfer the repo, or move `afm-connect/` into a church repo) | ☐ |
 | Azure subscription, Container App, registry, Key Vault | Church Azure tenant | ☐ |
 | PostgreSQL database `afm_connect` | Church Azure PostgreSQL server | ☐ |
 | Entra app registration "AFM Connect" | Church Microsoft 365 tenant | ☐ |

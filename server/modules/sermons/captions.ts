@@ -98,9 +98,9 @@ ScaledBorderAndShadow: yes
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Hook,DejaVu Sans,64,&H00FFFFFF,&H00FFFFFF,&H00561B2B,&H00561B2B,1,0,0,0,100,100,0,0,3,18,0,8,70,70,150,1
+Style: Hook,DejaVu Sans,64,&H00FFFFFF,&H00FFFFFF,&H00412419,&H00412419,1,0,0,0,100,100,0,0,3,18,0,8,70,70,150,1
 Style: Caption,DejaVu Sans,70,&H00FFFFFF,&H00FFFFFF,&H00000000,&H64000000,1,0,0,0,100,100,0,0,1,6,3,2,80,80,430,1
-Style: Footer,DejaVu Sans,34,&H0026A5E0,&H0026A5E0,&H00000000,&H64000000,1,0,0,0,100,100,0,0,1,3,0,2,60,60,110,1
+Style: Footer,DejaVu Sans,34,&H0014C3F2,&H0014C3F2,&H00000000,&H64000000,1,0,0,0,100,100,0,0,1,3,0,2,60,60,110,1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text

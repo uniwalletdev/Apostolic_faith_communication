@@ -20,6 +20,9 @@ export function normalisePhone(input: string, defaultCountryCode = "44"): string
   if (d.startsWith("+")) d = d.slice(1);
   else if (d.startsWith("00")) d = d.slice(2);
   else if (d.startsWith("0")) d = defaultCountryCode + d.slice(1);
+  // Excel drops the leading 0 of UK mobiles (07700 900123 -> 7700900123).
+  // No real international number is 10 digits starting with 7, so restore it.
+  else if (defaultCountryCode === "44" && /^7\d{9}$/.test(d)) d = "44" + d;
   d = d.replace(/\D/g, "");
   return d.length >= 10 && d.length <= 15 ? d : null;
 }

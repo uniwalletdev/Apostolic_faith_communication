@@ -62,7 +62,7 @@ export default function SermonDetailPage() {
       <ErrorNote error={approve.error ?? reject.error ?? captions.error ?? resuggest.error} />
       {s.status === "needs_transcript" && canEdit && (
         <div className="card bg-gold-soft flex flex-wrap items-center gap-4">
-          <div className="flex-1 min-w-64"><b>Add the captions to find moments automatically.</b><div className="text-sm">In YouTube Studio open the sermon → Subtitles → ⋮ → Download (.srt). Or play the video below and add clips by hand.</div></div>
+          <div className="flex-1 min-w-0 sm:min-w-64"><b>Add the captions to find moments automatically.</b><div className="text-sm">In YouTube Studio open the sermon → Subtitles → ⋮ → Download (.srt). Or play the video below and add clips by hand.</div></div>
           <label className="btn-primary cursor-pointer">{captions.isPending ? "Reading…" : "Upload captions file"}<input type="file" accept=".srt,.vtt" className="hidden" onChange={(e) => e.target.files?.[0] && captions.mutate(e.target.files[0])} /></label>
         </div>
       )}

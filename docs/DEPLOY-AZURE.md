@@ -47,8 +47,8 @@ Create a Key Vault (or use the church's) and add:
 
 ## 4. The container (Azure Container Apps)
 
-1. Build the image from the `Dockerfile` and push it to an **Azure Container Registry**
-   (`az acr build --registry <acr> --image afm-connect:1 .`).
+1. Build the image from `afm-connect/Dockerfile` and push it to an **Azure Container Registry**
+   (`az acr build --registry <acr> --image afm-connect:1 afm-connect`).
 2. Create a **Container App** from that image: port **8080**, ingress **external**, **min replicas 1**
    (the scheduler must always be running), max replicas 2. Running more than one copy is safe: a database lock
    makes sure only one runs the scheduler at a time.
@@ -88,7 +88,7 @@ Sign in at the address, then add other staff under **Staff & roles**, and connec
 ## 6. Updates
 
 Build a new image tag and point the Container App at it. Database changes in `db/migrations` apply automatically
-on start-up. Tests must pass on GitHub first (`.github/workflows/ci.yml`).
+on start-up. Tests must pass on GitHub first (`.github/workflows/afm-connect.yml`).
 
 ## 7. Monitoring
 

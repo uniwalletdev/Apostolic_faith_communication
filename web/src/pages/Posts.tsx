@@ -43,7 +43,22 @@ export default function PostsPage() {
       </div>
       <div className="card overflow-x-auto">
         {posts.data?.length === 0 ? <Empty>No posts here yet.</Empty> : (
-          <table className="w-full">
+          <>
+          <div className="md:hidden flex flex-col divide-y divide-plum-50">
+            {posts.data?.map((p) => (
+              <button key={p.id} className="py-3 flex gap-3 text-left" onClick={() => setEditing(p)}>
+                {p.image_id && <img src={`/media/${p.image_id}`} alt="" className="w-14 h-14 rounded-lg object-cover shrink-0" />}
+                <div className="min-w-0 flex-1 flex flex-col gap-1">
+                  <div className="flex items-start justify-between gap-2"><b className="leading-tight">{p.title}</b><Status value={p.status} /></div>
+                  <div className="text-xs text-muted">{fmtDateTime(p.publish_at)} · {locName(lookups, p.location_id)}</div>
+                  <div className="flex flex-wrap gap-1">{p.channels.map((c) => <span key={c} className="chip text-[10px]">{c}</span>)}</div>
+                  {p.status === "pending_approval" && can(me, "approve", p.location_id) &&
+                    <span className="btn-green px-3 py-1 self-start" onClick={(e) => { e.stopPropagation(); approve.mutate(p.id); }}><Check size={14} />Approve</span>}
+                </div>
+              </button>
+            ))}
+          </div>
+          <table className="w-full hidden md:table">
             <thead><tr><th className="th">When</th><th className="th">Post</th><th className="th">For</th><th className="th">Channels</th><th className="th">Status</th><th className="th"></th></tr></thead>
             <tbody>
               {posts.data?.map((p) => (
@@ -66,6 +81,7 @@ export default function PostsPage() {
               ))}
             </tbody>
           </table>
+          </>
         )}
       </div>
       {editing && <PostEditor initial={editing} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); qc.invalidateQueries({ queryKey: ["posts"] }); qc.invalidateQueries({ queryKey: ["dashboard"] }); }} />}

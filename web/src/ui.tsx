@@ -45,10 +45,10 @@ export function Status({ value }: { value: string }) {
 
 export function Page({ title, subtitle, actions, children }: { title: string; subtitle?: ReactNode; actions?: ReactNode; children: ReactNode }) {
   return (
-    <div className="flex flex-col gap-5">
+    <div className="flex flex-col gap-4 sm:gap-5">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h1 className="text-3xl font-bold text-plum">{title}</h1>
+          <h1 className="text-2xl sm:text-3xl font-bold text-plum break-words">{title}</h1>
           {subtitle && <div className="text-sm text-muted mt-1">{subtitle}</div>}
         </div>
         {actions && <div className="flex flex-wrap gap-2">{actions}</div>}
@@ -75,8 +75,8 @@ export function Modal({ title, onClose, children, wide }: { title: string; onClo
     return () => window.removeEventListener("keydown", k);
   }, [onClose]);
   return (
-    <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-ink/40 p-4" onMouseDown={onClose}>
-      <div className={`card w-full ${wide ? "max-w-4xl" : "max-w-xl"} my-8`} onMouseDown={(e) => e.stopPropagation()} role="dialog" aria-label={title}>
+    <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-ink/40 p-2 sm:p-4" onMouseDown={onClose}>
+      <div className={`card w-full p-4 sm:p-5 ${wide ? "max-w-4xl" : "max-w-xl"} my-2 sm:my-8`} onMouseDown={(e) => e.stopPropagation()} role="dialog" aria-label={title}>
         <div className="flex items-center justify-between mb-4">
           <h2 className="text-xl font-bold text-plum">{title}</h2>
           <button className="p-1 rounded-lg hover:bg-plum-50" onClick={onClose} aria-label="Close"><X size={20} /></button>

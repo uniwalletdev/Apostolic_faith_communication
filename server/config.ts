@@ -27,9 +27,10 @@ export interface Config {
   entra: { tenantId: string; clientId: string; clientSecret: string; allowedDomain: string };
   runWorker: boolean;
   workerIntervalSeconds: number;
-  website: { liveStatusUrl: string; sundaySchoolFeedUrl: string };
+  website: { liveStatusUrl: string; sundaySchoolFeedUrl: string; sundaySchoolPageUrl: string };
   /** Address platforms and uploads use to reach files directly (the API server, e.g. on Railway). Defaults to publicBaseUrl. */
   mediaBaseUrl: string;
+  meta: { appId: string; appSecret: string; whatsappConfigId: string; apiVersion: string };
   storage: {
     driver: "local" | "s3";
     dir: string;
@@ -47,13 +48,13 @@ export function loadConfig(): Config {
   if (existsSync(".env") && !process.env.VITEST) process.loadEnvFile(".env");
   const nodeEnv = env("NODE_ENV", "development");
   const authMode = env("AUTH_MODE", nodeEnv === "production" ? "entra" : "dev") as AuthMode;
-  if (nodeEnv === "production" && authMode === "dev") {
-    throw new Error("AUTH_MODE=dev is not allowed when NODE_ENV=production");
-  }
   if (!["entra", "dev", "pilot"].includes(authMode)) throw new Error(`AUTH_MODE must be entra, dev or pilot, not "${authMode}"`);
   const pilotPassword = env("PILOT_PASSWORD", "");
   if (authMode === "pilot" && pilotPassword.length < 16) {
     throw new Error("AUTH_MODE=pilot needs PILOT_PASSWORD of at least 16 characters (e.g. openssl rand -base64 24)");
+  }
+  if (nodeEnv === "production" && authMode === "dev") {
+    throw new Error("AUTH_MODE=dev is not allowed when NODE_ENV=production");
   }
   return {
     env: nodeEnv,
@@ -76,6 +77,15 @@ export function loadConfig(): Config {
     website: {
       liveStatusUrl: env("WEBSITE_LIVE_STATUS_URL", "https://apostolicfaith.org.uk/wp-json/afm/v1/live"),
       sundaySchoolFeedUrl: env("SUNDAY_SCHOOL_FEED_URL", "https://apostolicfaith.org.uk/feed/?post_type=sunday-school"),
+      sundaySchoolPageUrl: env("SUNDAY_SCHOOL_PAGE_URL", "https://apostolicfaith.org.uk/sunday-school/"),
+    },
+    // One Meta app (created once by whoever installs AFM Connect) turns on the
+    // one-click "Continue with Facebook" and WhatsApp sign-up buttons.
+    meta: {
+      appId: env("META_APP_ID", ""),
+      appSecret: env("META_APP_SECRET", ""),
+      whatsappConfigId: env("META_WHATSAPP_CONFIG_ID", ""),
+      apiVersion: env("META_API_VERSION", "v21.0"),
     },
     mediaBaseUrl: env("MEDIA_BASE_URL", env("PUBLIC_BASE_URL", "http://localhost:8080")).replace(/\/$/, ""),
     storage: {

@@ -24,8 +24,8 @@ export default function OutboxPage() {
         {items.data?.map((i) => {
           const text = [i.title, i.body, i.channel === "instagram" || i.channel === "tiktok" ? (i.link_url ? "Full details: link in bio" : "") : i.link_url ?? ""].filter(Boolean).join("\n\n");
           return (
-            <div key={i.id} className="card flex gap-4">
-              {i.image_id && <img src={`/media/${i.image_id}`} alt="" className="w-28 h-28 rounded-xl object-cover shrink-0" />}
+            <div key={i.id} className="card flex flex-col sm:flex-row gap-4">
+              {i.image_id && <img src={`/media/${i.image_id}`} alt="" className="w-full sm:w-28 h-40 sm:h-28 rounded-xl object-cover shrink-0" />}
               <div className="flex-1 min-w-0 flex flex-col gap-2">
                 <div className="flex items-center justify-between gap-2"><span className="chip bg-plum-500 text-white uppercase">{i.channel}</span><Status value={i.status} /></div>
                 <div className="font-bold">{i.title}</div>
