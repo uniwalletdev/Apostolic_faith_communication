@@ -115,7 +115,7 @@ function MobileBar() {
     <>
       <header className="lg:hidden sticky top-0 z-40 -mx-4 sm:-mx-6 -mt-5 sm:-mt-6 mb-4 bg-plum text-white flex items-center justify-between px-4 h-14 shadow-card">
         <div className="flex items-center gap-2">
-          <div className="w-8 h-8 rounded-full bg-gold flex items-center justify-center"><Church size={16} className="text-plum" /></div>
+          <img src="/logo-light.png" alt="Jesus, the Light of the World" className="h-10 w-auto" />
           <span className="font-serif font-bold">AFM Connect</span>
         </div>
         <button aria-label="Open menu" className="p-2 -mr-2 rounded-lg hover:bg-plum-600" onClick={() => setOpen(true)}><Menu size={24} /></button>
@@ -141,8 +141,8 @@ function MenuContent() {
   const logout = async () => { await api("/auth/logout", { method: "POST" }); window.location.href = "/login"; };
   return (
     <>
-      <div className="flex items-center gap-3 mb-4 px-1">
-        <div className="w-10 h-10 rounded-full bg-gold flex items-center justify-center"><Church size={20} className="text-plum" /></div>
+      <div className="mb-4 px-1">
+        <img src="/logo-light.png" alt="Jesus, the Light of the World" className="w-44 h-auto mb-2" />
         <div className="font-serif font-bold text-lg leading-tight">AFM Connect<div className="text-xs font-sans font-normal text-plum-100">Apostolic Faith Mission UK</div></div>
       </div>
       <label className="block bg-plum-600 rounded-xl px-3 py-2 mb-3">

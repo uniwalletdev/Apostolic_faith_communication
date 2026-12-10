@@ -1,4 +1,5 @@
 import sharp from "sharp";
+import { LOGO_RATIO, logoDataUri } from "../brand.js";
 
 // Draws a branded memory-verse card as a PNG, in square (feed) or tall
 // (stories/status) shape. Pure SVG rendered by sharp, so no design tool needed.
@@ -34,11 +35,11 @@ export interface CardInput {
 
 /** Colours per age group: bright for children, cooler for youth, the church navy and gold for adults. */
 export type CardTheme = "adults" | "youth" | "juniors" | "children";
-const THEMES: Record<CardTheme, { from: string; to: string; text: string; accent: string; sub: string; badgeText: string }> = {
-  adults:   { from: "#15233C", to: "#24386A", text: "#FFFFFF", accent: "#F2C314", sub: "#E2D4E1", badgeText: "#192441" },
-  youth:    { from: "#0B4F52", to: "#0B8A8F", text: "#FFFFFF", accent: "#F8C24A", sub: "#CDEFEF", badgeText: "#0B4F52" },
-  juniors:  { from: "#173F8A", to: "#2D7FE0", text: "#FFFFFF", accent: "#F8C24A", sub: "#D6E6FB", badgeText: "#173F8A" },
-  children: { from: "#FFD45C", to: "#F59E2B", text: "#192441", accent: "#24386A", sub: "#2E3A5C", badgeText: "#FFFFFF" },
+const THEMES: Record<CardTheme, { from: string; to: string; text: string; accent: string; sub: string; badgeText: string; logo: "light" | "dark" }> = {
+  adults:   { from: "#15233C", to: "#24386A", text: "#FFFFFF", accent: "#F2C314", sub: "#E2D4E1", badgeText: "#192441", logo: "light" },
+  youth:    { from: "#0B4F52", to: "#0B8A8F", text: "#FFFFFF", accent: "#F8C24A", sub: "#CDEFEF", badgeText: "#0B4F52", logo: "light" },
+  juniors:  { from: "#173F8A", to: "#2D7FE0", text: "#FFFFFF", accent: "#F8C24A", sub: "#D6E6FB", badgeText: "#173F8A", logo: "light" },
+  children: { from: "#FFD45C", to: "#F59E2B", text: "#192441", accent: "#24386A", sub: "#2E3A5C", badgeText: "#FFFFFF", logo: "dark" },
 };
 
 export function verseCardSvg(input: CardInput, shape: CardShape = "square"): string {
@@ -55,9 +56,11 @@ export function verseCardSvg(input: CardInput, shape: CardShape = "square"): str
   const text = lines
     .map((l, i) => `<text x="${W / 2}" y="${Math.round(firstY + i * lineH)}" class="v">${escapeXml(l)}</text>`)
     .join("");
-  const top = shape === "square" ? 150 : 330;
+  const top = shape === "square" ? 265 : 470;
   const bottom = H - (shape === "square" ? 90 : 220);
   const t = THEMES[input.theme ?? "adults"];
+  // The church logo sits above the label: smaller on the square card, where space is tight.
+  const logoW = shape === "square" ? 330 : 440, logoH = Math.round(logoW / LOGO_RATIO);
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">
   <defs>
     <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
@@ -74,8 +77,8 @@ export function verseCardSvg(input: CardInput, shape: CardShape = "square"): str
   <rect width="${W}" height="${H}" fill="url(#bg)"/>
   <circle cx="${W - 60}" cy="80" r="260" fill="none" stroke="${t.accent}" stroke-opacity="0.25" stroke-width="3"/>
   <circle cx="60" cy="${H - 60}" r="220" fill="none" stroke="${t.accent}" stroke-opacity="0.18" stroke-width="3"/>
-  <circle cx="${W / 2}" cy="${top - 70}" r="34" fill="${t.accent}"/>
-  <path d="M${W / 2 - 4} ${top - 92} h8 v14 h12 v8 h-12 v28 h-8 v-28 h-12 v-8 h12 z" fill="${t.badgeText}"/>
+  ${t.logo === "dark" ? `<rect x="${W / 2 - logoW / 2 - 28}" y="${top - 76 - logoH}" width="${logoW + 56}" height="${logoH + 24}" rx="24" fill="#FFFFFF" fill-opacity="0.92"/>` : ""}
+  <image href="${logoDataUri(t.logo)}" x="${W / 2 - logoW / 2}" y="${top - 64 - logoH}" width="${logoW}" height="${logoH}"/>
   <text x="${W / 2}" y="${top}" class="lab">${escapeXml(input.label ?? "MEMORY VERSE")}</text>
   ${input.subtitle ? `<text x="${W / 2}" y="${top + 48}" class="sub">${escapeXml(input.subtitle)}</text>` : ""}
   ${text}
