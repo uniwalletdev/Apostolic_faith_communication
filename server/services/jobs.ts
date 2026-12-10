@@ -27,6 +27,9 @@ export async function enqueue(db: Queryable, kind: JobKind, refId: string, delay
   await db.query(`insert into jobs (kind, ref_id, run_after) values ($1,$2, now() + ($3 || ' seconds')::interval)`, [kind, refId, String(delaySeconds)]);
 }
 
+/** An error that retrying will not fix (e.g. a web page instead of a video): fail at once. */
+export class PermanentJobError extends Error {}
+
 /** Picks up and runs the next waiting job. Returns false when there is nothing to do. */
 export async function runNextJob(deps: JobDeps): Promise<boolean> {
   const job = (await deps.db.query(
@@ -43,7 +46,7 @@ export async function runNextJob(deps: JobDeps): Promise<boolean> {
   } catch (e) {
     const msg = (e as Error).message.slice(0, 1000);
     deps.log.error({ job: job.kind, ref: job.ref_id, err: msg }, "job failed");
-    const final = job.attempts >= MAX_ATTEMPTS;
+    const final = job.attempts >= MAX_ATTEMPTS || e instanceof PermanentJobError;
     await deps.db.query(
       `update jobs set status = $2, last_error = $3, run_after = now() + (attempts * interval '2 minutes'), updated_at = now() where id = $1`,
       [job.id, final ? "failed" : "queued", msg],
@@ -92,7 +95,7 @@ const HANDLERS: Record<JobKind, (deps: JobDeps, ref: string) => Promise<void>> =
     const res = await deps.fetch(s.source_url, { headers: { "User-Agent": "AFM-Connect/1.0" } });
     if (!res.ok || !res.body) throw new Error(`Could not download the video (${res.status})`);
     const type = res.headers.get("content-type") ?? "video/mp4";
-    if (type.startsWith("text/html")) throw new Error("That link opens a web page, not a video file. Use a direct download link or upload the file.");
+    if (type.startsWith("text/html")) throw new PermanentJobError("That link opens a web page, not a video file. Upload the video file on this page instead.");
     const key = `sermons/${sermonId}/source-${randomUUID()}.mp4`;
     const size = await deps.storage.putStream(key, Readable.fromWeb(res.body as any), type);
     const file = await deps.db.query(`insert into files (storage_key, filename, content_type, size_bytes, status) values ($1,$2,$3,$4,'ready') returning id`, [key, "sermon.mp4", type, size]);
