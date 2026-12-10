@@ -1,31 +1,38 @@
 import { buildApp } from "./app.js";
-import { loadConfig } from "./config.js";
-import { createPool, migrate } from "./db.js";
-import { seed } from "./seed.js";
+import { ConfigError, configWarnings, loadConfig, type Config } from "./config.js";
+import { createPool, migrate, waitForDatabase } from "./db.js";
+import { firstRunSetup, seed } from "./seed.js";
 import { runNextJob } from "./services/jobs.js";
 import { tick } from "./services/worker.js";
 
 // Starts AFM Connect: applies database updates, serves the back office and
 // runs the scheduler. One process does everything, which keeps hosting simple.
 
-const cfg = loadConfig();
-const db = createPool(cfg.databaseUrl, cfg.databaseSsl);
-// If the database is restarting when the app starts, wait for it rather than crash.
-for (let attempt = 1; ; attempt++) {
-  try { await migrate(db); break; } catch (e) {
-    if (attempt >= 10) throw e;
-    console.error(`database not ready (${(e as Error).message}); retrying in ${attempt * 3}s`);
-    await new Promise((r) => setTimeout(r, attempt * 3000));
-  }
+let cfg: Config;
+try {
+  cfg = loadConfig();
+} catch (e) {
+  // A readable list of what to fix, rather than a stack trace.
+  console.error(e instanceof ConfigError ? e.message : e);
+  process.exit(1);
 }
-// Starting data (locations, lists, modules) is added on every start if missing; it never
-// overwrites edits. ADMIN_EMAIL (optional) makes that person a national admin, so a new
-// deployment needs no shell access: set the variable, deploy, sign in.
-await seed(db, { adminEmail: process.env.ADMIN_EMAIL || undefined });
+const db = createPool(cfg.databaseUrl, cfg.databaseSsl);
+try {
+  await waitForDatabase(db);
+  await migrate(db);
+  // Starting data (locations, lists, modules) is added on every start if missing; it never
+  // overwrites edits, and brings existing databases up to date with new modules.
+  await seed(db);
+  for (const step of await firstRunSetup(db, { adminEmail: process.env.ADMIN_EMAIL })) console.log(`First-run setup: ${step}`);
+} catch (e) {
+  console.error((e as Error).message);
+  process.exit(1);
+}
 
 const { app, deps } = buildApp({ db, cfg, fetch }, { logger: true });
 await app.listen({ port: cfg.port, host: "0.0.0.0" });
-app.log.info(`AFM Connect running at ${cfg.publicBaseUrl} (sign-in: ${cfg.authMode})`);
+app.log.info(`AFM Connect running at ${cfg.publicBaseUrl} (sign-in: ${cfg.authMode}; files: ${cfg.storage.driver === "s3" ? "S3 bucket " + cfg.storage.s3.bucket : cfg.storage.dir}; media address: ${cfg.mediaBaseUrl})`);
+for (const w of configWarnings(cfg)) app.log.warn(w);
 
 if (cfg.runWorker) {
   let running = false;

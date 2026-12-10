@@ -1,5 +1,11 @@
 node_modules
 dist
+data
 .env
+.env.*
+!.env.example
 *.log
 tests
+.git
+.github
+docs
