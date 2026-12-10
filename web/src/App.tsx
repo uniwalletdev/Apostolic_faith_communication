@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import {
-  BookOpen, CalendarDays, Church, Film, HandHeart, Home, Inbox, LogOut, Megaphone, Menu, Plug, Settings, UserCog, Users, X,
+  BookOpen, CalendarDays, Film, HandHeart, Home, Inbox, LogOut, MapPin, Megaphone, Menu, Plug, Settings, UserCog, Users, X,
 } from "lucide-react";
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import { BrowserRouter, Navigate, NavLink, Route, Routes, useLocation } from "react-router-dom";
@@ -163,7 +163,7 @@ function MenuContent() {
       {manages && (
         <>
           <div className="text-[10px] uppercase tracking-widest text-plum-100/70 mt-4 mb-1 px-3">Admin</div>
-          <NavItem to="/locations" icon={<Church size={18} />}>Locations & modules</NavItem>
+          <NavItem to="/locations" icon={<MapPin size={18} />}>Locations & modules</NavItem>
           <NavItem to="/connections" icon={<Plug size={18} />}>Connections</NavItem>
           {me.is_national_admin && <NavItem to="/staff" icon={<UserCog size={18} />}>Staff & roles</NavItem>}
           {me.is_national_admin && <NavItem to="/settings" icon={<Settings size={18} />}>Settings</NavItem>}
