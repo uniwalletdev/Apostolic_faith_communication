@@ -42,11 +42,12 @@ npm run dev                     # back office on http://localhost:5173
 
 Sign in with the email you gave as `ADMIN_EMAIL` (development sign-in; production uses Microsoft).
 
-Or with Docker: `docker compose up --build`, then `docker compose exec app node dist/server/cli.js seed`, and open http://localhost:8080.
+Or with Docker: `docker compose up --build`, and open http://localhost:8080 (the `ADMIN_EMAIL` in `docker-compose.yml` is made admin at start-up).
 
 ## Checks
 
 ```bash
+npm run check     # checks your settings and the database connection
 npm run typecheck
 npm test          # unit + integration tests (needs a test database; see tests/api.test.ts)
 npm run build

@@ -46,3 +46,32 @@ export async function seed(db: Db, opts: { adminEmail?: string } = {}): Promise<
     );
   }
 }
+
+/**
+ * Runs at every start-up, so a new deployment needs no shell commands:
+ *  • an empty database gets the starting data (locations, lists, modules);
+ *  • ADMIN_EMAIL becomes a national admin, but only while there is no active
+ *    national admin yet (like a one-time setup page). After that, add staff in
+ *    the back office, or run the seed command by hand.
+ */
+export async function firstRunSetup(db: Db, opts: { adminEmail?: string } = {}): Promise<string[]> {
+  const done: string[] = [];
+  const { rows: [{ n: locations }] } = await db.query(`select count(*)::int as n from locations`);
+  if (locations === 0) {
+    await seed(db);
+    done.push("added the starting locations, lists and modules");
+  }
+  const email = opts.adminEmail?.trim().toLowerCase();
+  if (email) {
+    const { rows: [{ n: admins }] } = await db.query(`select count(*)::int as n from users where is_national_admin and active`);
+    if (admins === 0) {
+      await db.query(
+        `insert into users (email, name, is_national_admin) values ($1, $2, true)
+         on conflict ((lower(email))) do update set is_national_admin = true, active = true`,
+        [email, email.split("@")[0]],
+      );
+      done.push(`made ${email} a national admin`);
+    }
+  }
+  return done;
+}

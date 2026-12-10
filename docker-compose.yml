@@ -1,6 +1,5 @@
 # Try AFM Connect on your own computer:  docker compose up --build
-# Then add yourself as admin:  docker compose exec app node dist/server/cli.js seed
-# (with ADMIN_EMAIL set below) and open http://localhost:8080
+# ADMIN_EMAIL below becomes the first admin at start-up. Open http://localhost:8080
 services:
   db:
     image: postgres:16
