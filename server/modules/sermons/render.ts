@@ -1,6 +1,7 @@
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { logoPath } from "../../brand.js";
 import { buildAss, clipCaptions, type Segment } from "./captions.js";
 import { probe, run } from "./ffmpeg.js";
 
@@ -37,13 +38,17 @@ export async function renderClip(r: RenderInput): Promise<RenderOutput> {
       duration,
       footer: r.footer ?? "Apostolic Faith Mission UK · Watch the full sermon",
     }));
+    // The church logo sits between the captions and the footer line.
+    const logo = "[1:v]scale=300:-1[logo];";
+    // A soft navy panel keeps it readable over bright footage.
+    const withLogo = "drawbox=x=(iw-350)/2:y=ih-175-158:w=350:h=172:color=0x192441@0.6:t=fill[cb];[cb][logo]overlay=(W-w)/2:H-h-175";
     const graph = r.style === "crop"
-      ? "[0:v]scale=-2:1920,crop=1080:1920,setsar=1,ass=subs.ass[v]"
-      : "[0:v]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,boxblur=30:3,eq=brightness=-0.12[bg];" +
-        "[0:v]scale=1080:-2,setsar=1[fg];[bg][fg]overlay=0:(H-h)/2,ass=subs.ass[v]";
+      ? logo + "[0:v]scale=-2:1920,crop=1080:1920,setsar=1,ass=subs.ass[c];[c]" + withLogo + "[v]"
+      : logo + "[0:v]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,boxblur=30:3,eq=brightness=-0.12[bg];" +
+        "[0:v]scale=1080:-2,setsar=1[fg];[bg][fg]overlay=0:(H-h)/2,ass=subs.ass[c];[c]" + withLogo + "[v]";
     const args = [
       "-hide_banner", "-loglevel", "error", "-y",
-      "-ss", r.start.toFixed(2), "-i", r.input, "-t", duration.toFixed(2),
+      "-ss", r.start.toFixed(2), "-t", duration.toFixed(2), "-i", r.input, "-i", logoPath("light"),
       "-filter_complex", graph, "-map", "[v]",
     ];
     if (info.hasAudio) args.push("-map", "0:a:0", "-c:a", "aac", "-b:a", "128k", "-ar", "44100", "-af", "loudnorm=I=-16:TP=-1.5:LRA=11");

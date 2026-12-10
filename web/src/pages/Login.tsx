@@ -1,5 +1,4 @@
 import { useQuery } from "@tanstack/react-query";
-import { Church } from "lucide-react";
 import { useState } from "react";
 import { api } from "../api";
 import { ErrorNote } from "../ui";
@@ -24,7 +23,7 @@ export default function LoginPage() {
   return (
     <div className="min-h-screen bg-plum flex items-center justify-center p-6">
       <div className="card w-full max-w-md text-center">
-        <div className="mx-auto w-16 h-16 rounded-full bg-gold flex items-center justify-center mb-4"><Church size={30} className="text-plum" /></div>
+        <img src="/logo.png" alt="Jesus, the Light of the World" className="mx-auto w-60 h-auto mb-4" />
         <h1 className="text-3xl font-bold text-plum">AFM Connect</h1>
         <p className="text-muted mt-1 mb-6">Apostolic Faith Mission UK · communications back office</p>
         {urlError && <div className="mb-4"><ErrorNote error={new Error(urlError)} /></div>}
