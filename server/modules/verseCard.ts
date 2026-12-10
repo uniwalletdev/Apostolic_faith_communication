@@ -29,7 +29,17 @@ export interface CardInput {
   label?: string;      // e.g. "MEMORY VERSE"
   subtitle?: string;   // e.g. "Week of 30 November"
   footer?: string;
+  theme?: CardTheme;
 }
+
+/** Colours per age group: bright for children, cooler for youth, the church navy and gold for adults. */
+export type CardTheme = "adults" | "youth" | "juniors" | "children";
+const THEMES: Record<CardTheme, { from: string; to: string; text: string; accent: string; sub: string; badgeText: string }> = {
+  adults:   { from: "#15233C", to: "#24386A", text: "#FFFFFF", accent: "#F2C314", sub: "#E2D4E1", badgeText: "#192441" },
+  youth:    { from: "#0B4F52", to: "#0B8A8F", text: "#FFFFFF", accent: "#F8C24A", sub: "#CDEFEF", badgeText: "#0B4F52" },
+  juniors:  { from: "#173F8A", to: "#2D7FE0", text: "#FFFFFF", accent: "#F8C24A", sub: "#D6E6FB", badgeText: "#173F8A" },
+  children: { from: "#FFD45C", to: "#F59E2B", text: "#192441", accent: "#24386A", sub: "#2E3A5C", badgeText: "#FFFFFF" },
+};
 
 export function verseCardSvg(input: CardInput, shape: CardShape = "square"): string {
   const W = 1080, H = shape === "square" ? 1080 : 1920;
@@ -47,29 +57,30 @@ export function verseCardSvg(input: CardInput, shape: CardShape = "square"): str
     .join("");
   const top = shape === "square" ? 150 : 330;
   const bottom = H - (shape === "square" ? 90 : 220);
+  const t = THEMES[input.theme ?? "adults"];
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">
   <defs>
     <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#2B1856"/><stop offset="1" stop-color="#5B2EA6"/>
+      <stop offset="0" stop-color="${t.from}"/><stop offset="1" stop-color="${t.to}"/>
     </linearGradient>
     <style>
-      .v { font-family: 'DejaVu Serif', 'Caladea', Georgia, serif; font-size: ${size}px; font-weight: 700; fill: #FFFFFF; text-anchor: middle; }
-      .ref { font-family: 'DejaVu Serif', Georgia, serif; font-size: ${Math.round(size * 0.72)}px; font-style: italic; fill: #E0A526; text-anchor: middle; }
-      .lab { font-family: 'DejaVu Sans', Arial, sans-serif; font-size: 34px; font-weight: 700; letter-spacing: 8px; fill: #E0A526; text-anchor: middle; }
-      .sub { font-family: 'DejaVu Sans', Arial, sans-serif; font-size: 28px; fill: #CFC6E6; text-anchor: middle; }
-      .foot { font-family: 'DejaVu Sans', Arial, sans-serif; font-size: 28px; font-weight: 700; fill: #FFFFFF; text-anchor: middle; }
+      .v { font-family: 'DejaVu Serif', 'Caladea', Georgia, serif; font-size: ${size}px; font-weight: 700; fill: ${t.text}; text-anchor: middle; }
+      .ref { font-family: 'DejaVu Serif', Georgia, serif; font-size: ${Math.round(size * 0.72)}px; font-style: italic; fill: ${t.accent}; text-anchor: middle; }
+      .lab { font-family: 'DejaVu Sans', Arial, sans-serif; font-size: 34px; font-weight: 700; letter-spacing: 8px; fill: ${t.accent}; text-anchor: middle; }
+      .sub { font-family: 'DejaVu Sans', Arial, sans-serif; font-size: 28px; fill: ${t.sub}; text-anchor: middle; }
+      .foot { font-family: 'DejaVu Sans', Arial, sans-serif; font-size: 28px; font-weight: 700; fill: ${t.text}; text-anchor: middle; }
     </style>
   </defs>
   <rect width="${W}" height="${H}" fill="url(#bg)"/>
-  <circle cx="${W - 60}" cy="80" r="260" fill="none" stroke="#E0A526" stroke-opacity="0.25" stroke-width="3"/>
-  <circle cx="60" cy="${H - 60}" r="220" fill="none" stroke="#E0A526" stroke-opacity="0.18" stroke-width="3"/>
-  <circle cx="${W / 2}" cy="${top - 70}" r="34" fill="#E0A526"/>
-  <path d="M${W / 2 - 4} ${top - 92} h8 v14 h12 v8 h-12 v28 h-8 v-28 h-12 v-8 h12 z" fill="#2B1856"/>
+  <circle cx="${W - 60}" cy="80" r="260" fill="none" stroke="${t.accent}" stroke-opacity="0.25" stroke-width="3"/>
+  <circle cx="60" cy="${H - 60}" r="220" fill="none" stroke="${t.accent}" stroke-opacity="0.18" stroke-width="3"/>
+  <circle cx="${W / 2}" cy="${top - 70}" r="34" fill="${t.accent}"/>
+  <path d="M${W / 2 - 4} ${top - 92} h8 v14 h12 v8 h-12 v28 h-8 v-28 h-12 v-8 h12 z" fill="${t.badgeText}"/>
   <text x="${W / 2}" y="${top}" class="lab">${escapeXml(input.label ?? "MEMORY VERSE")}</text>
   ${input.subtitle ? `<text x="${W / 2}" y="${top + 48}" class="sub">${escapeXml(input.subtitle)}</text>` : ""}
   ${text}
   <text x="${W / 2}" y="${Math.round(refY)}" class="ref">— ${escapeXml(input.reference)}</text>
-  <rect x="${W / 2 - 60}" y="${bottom - 62}" width="120" height="4" rx="2" fill="#E0A526"/>
+  <rect x="${W / 2 - 60}" y="${bottom - 62}" width="120" height="4" rx="2" fill="${t.accent}"/>
   <text x="${W / 2}" y="${bottom}" class="foot">${escapeXml(input.footer ?? "Apostolic Faith Mission UK · apostolicfaith.org.uk")}</text>
 </svg>`;
 }

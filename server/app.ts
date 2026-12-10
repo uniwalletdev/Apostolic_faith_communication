@@ -8,6 +8,7 @@ import { ZodError } from "zod";
 import { HttpError, registerAuth } from "./auth.js";
 import { adminRoutes } from "./routes/admin.js";
 import { connectionRoutes } from "./routes/connections.js";
+import { connectRoutes } from "./routes/connect.js";
 import { contentRoutes } from "./routes/content.js";
 import { peopleRoutes } from "./routes/people.js";
 import { publicRoutes } from "./routes/public.js";
@@ -16,7 +17,7 @@ import { createStorage, type Storage } from "./storage.js";
 import { sermonRoutes } from "./routes/sermons.js";
 
 export function buildApp(deps: Omit<Deps, "log" | "storage"> & { storage?: Storage }, opts: { logger?: boolean } = {}): { app: FastifyInstance; deps: Deps } {
-  const app = Fastify({ logger: opts.logger ?? false, trustProxy: true, bodyLimit: 2 * 1024 * 1024, maxParamLength: 2000 });
+  const app = Fastify({ logger: opts.logger ?? false, trustProxy: true, bodyLimit: 2 * 1024 * 1024, routerOptions: { maxParamLength: 2000 } });
   const full: Deps = { ...deps, storage: deps.storage ?? createStorage(deps.cfg), log: { info: (o, m) => app.log.info(o, m), error: (o, m) => app.log.error(o, m) } };
 
   // Keep the raw body so the WhatsApp webhook signature can be checked.
@@ -45,6 +46,7 @@ export function buildApp(deps: Omit<Deps, "log" | "storage"> & { storage?: Stora
   contentRoutes(app, full);
   peopleRoutes(app, full);
   connectionRoutes(app, full);
+  connectRoutes(app, full);
   sermonRoutes(app, full);
 
   // The back office screens (built by Vite into dist/web).

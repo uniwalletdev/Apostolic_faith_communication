@@ -4,6 +4,7 @@ import { can, HttpError, requireCan } from "../auth.js";
 import { PLUGINS } from "../channels/index.js";
 import { AUDIENCE_LISTS, DEFAULT_MODULES, MODULES } from "../data/seed-data.js";
 import { isWindowOpen } from "../lib/messaging.js";
+import { normaliseVerseSettings } from "../modules/sundaySchool.js";
 import { occurrences } from "../lib/recurrence.js";
 import type { Deps } from "../services/publish.js";
 import { audit, bind, rowOr404, scopeFilter, user, uuid } from "./util.js";
@@ -122,7 +123,8 @@ export function adminRoutes(app: FastifyInstance, deps: Deps) {
   app.get<{ Params: { key: string } }>("/api/settings/:key", async (req) => {
     user(req);
     if (!SETTING_KEYS.includes(req.params.key)) throw new HttpError(404, "Unknown setting");
-    return (await db.query(`select value from settings where key = $1`, [req.params.key])).rows[0]?.value ?? {};
+    const value = (await db.query(`select value from settings where key = $1`, [req.params.key])).rows[0]?.value ?? {};
+    return req.params.key === "memory_verse" ? normaliseVerseSettings(value) : value;
   });
   app.put<{ Params: { key: string } }>("/api/settings/:key", async (req) => {
     const u = requireCan(req, "manage", null);

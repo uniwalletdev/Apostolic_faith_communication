@@ -58,6 +58,22 @@ export const email: ChannelPlugin = {
     });
     return { status: "sent", externalId: info.messageId };
   },
+
+  /** Signs in to the mail server without sending anything. */
+  async test(ctx) {
+    const c = ctx.connection.config;
+    if (!c.host) throw new ChannelError("Email server is missing");
+    const transport = nodemailer.createTransport({
+      host: c.host, port: Number(c.port || 587), secure: Number(c.port) === 465, connectionTimeout: 15000,
+      auth: c.username ? { user: c.username, pass: ctx.connection.secrets.password } : undefined,
+    });
+    try { await transport.verify(); }
+    catch (e) {
+      const m = (e as Error).message;
+      throw new ChannelError(/auth|535|credentials/i.test(m) ? `The email server didn't accept the address or password (${m.slice(0, 120)})` : `Couldn't reach the email server: ${m.slice(0, 160)}`);
+    }
+    return `Signed in to ${c.host} as ${c.username || c.from}`;
+  },
 };
 
 /** Channels whose automatic posting needs a platform review first. Until then a volunteer posts the ready content. */

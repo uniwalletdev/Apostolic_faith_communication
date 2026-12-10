@@ -1,6 +1,6 @@
 import { occurrences } from "../lib/recurrence.js";
 import { friendlyTime, toWallTime } from "../lib/time.js";
-import { importWeeklyVerse } from "../modules/memoryVerse.js";
+import { importThisWeek, normaliseVerseSettings } from "../modules/sundaySchool.js";
 import { unpublishWebsitePost } from "../channels/wordpress.js";
 import { findConnection, moduleEnabled } from "./connections.js";
 import { MAX_ATTEMPTS, publishPost, type Deps } from "./publish.js";
@@ -116,17 +116,17 @@ async function hq(deps: Deps): Promise<string | null> {
   return (await deps.db.query(`select id from locations where kind = 'hq' limit 1`)).rows[0]?.id ?? null;
 }
 
-/** Checks the Sunday School feed once a day for this week's key verse. */
+/** Checks the website every few hours for this week's memory verse in every age group. */
 async function importVerseDaily(deps: Deps, now: Date): Promise<string> {
   const hqId = await hq(deps);
   if (!hqId || !(await moduleEnabled(deps.db, hqId, "memory_verse"))) return "off";
-  const today = now.toISOString().slice(0, 10);
-  const state = await getSetting(deps, "memory_verse_checked", { day: "" });
-  if (state.day === today) return "already checked today";
-  const conf = await getSetting(deps, "memory_verse", { series: "Bible Study" });
-  await setSetting(deps, "memory_verse_checked", { day: today });
-  const id = await importWeeklyVerse(deps.db, { feedUrl: deps.cfg.website.sundaySchoolFeedUrl, series: conf.series, fetch: deps.fetch, now });
-  return id ? "imported" : "nothing new";
+  const settings = normaliseVerseSettings(await getSetting(deps, "memory_verse", {}));
+  const state = await getSetting(deps, "memory_verse_checked", { at: "" as string });
+  if (state.at && now.getTime() - new Date(state.at).getTime() < settings.check_every_hours * 3600_000) return "checked recently";
+  await setSetting(deps, "memory_verse_checked", { at: now.toISOString() });
+  const res = await importThisWeek(deps.db, { pageUrl: deps.cfg.website.sundaySchoolPageUrl, feedUrl: deps.cfg.website.sundaySchoolFeedUrl, settings, fetch: deps.fetch, now });
+  const news = res.filter((r) => r.status === "imported" || r.status === "scheduled");
+  return news.length ? `imported ${news.map((r) => `${r.group} (${r.reference})`).join(", ")}` : "nothing new";
 }
 
 /** Watches the website's live-stream status and alerts members when the service starts. */

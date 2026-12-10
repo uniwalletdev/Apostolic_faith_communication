@@ -9,18 +9,19 @@ export default {
   theme: {
     extend: {
       colors: {
-        ink: "#1A1033",
-        plum: { DEFAULT: "#2B1856", 600: "#3A2470", 500: "#5B2EA6", 100: "#EDE6FA", 50: "#F3EFFA" },
-        gold: { DEFAULT: "#E0A526", soft: "#F8EBC6", dark: "#7A5200" },
+        ink: "#1A2332",
+        // Colours from apostolicfaith.org.uk: navy, gold, cream and lilac.
+        plum: { DEFAULT: "#192441", 600: "#15233C", 500: "#24386A", 100: "#E2D4E1", 50: "#FCF9F2" },
+        gold: { DEFAULT: "#F2C314", soft: "#FBF0C4", dark: "#6B5300" },
         leaf: { DEFAULT: "#1E9E5A", soft: "#E3F4EA" },
         rose: { DEFAULT: "#D93B5C", soft: "#FBE3E8" },
-        muted: "#6B6480",
+        muted: "#737373",
       },
       fontFamily: {
-        serif: ["Cambria", "Caladea", "Georgia", "serif"],
-        sans: ["Calibri", "Carlito", "Segoe UI", "Arial", "sans-serif"],
+        serif: ["Futura PT", "Century Gothic", "Jost", "Trebuchet MS", "sans-serif"],
+        sans: ["DM Sans", "Segoe UI", "Roboto", "Arial", "sans-serif"],
       },
-      boxShadow: { card: "0 2px 10px rgba(43,24,86,.08)" },
+      boxShadow: { card: "0 2px 10px rgba(25,36,65,.08)" },
     },
   },
   plugins: [],

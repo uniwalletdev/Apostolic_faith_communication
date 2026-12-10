@@ -1,13 +1,16 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
-import { HttpError, requireCan } from "../auth.js";
+import { HttpError, locationsFor, requireCan } from "../auth.js";
 import { isWindowOpen, normalisePhone, windowClosesAt } from "../lib/messaging.js";
 import type { Deps } from "../services/publish.js";
+import { readSpreadsheet, guessColumns, SpreadsheetError } from "../lib/spreadsheet.js";
 import { audit, bind, nullableUuid, rowOr404, scopeFilter, user, uuid } from "./util.js";
 
 // Members' details reveal their faith, which UK GDPR treats as special
 // category data. Only admins and pastors of the member's location can see them,
 // every change is logged, and members can be erased completely on request.
+
+const MAX_IMPORT = 5000;
 
 export function peopleRoutes(app: FastifyInstance, deps: Deps) {
   const { db } = deps;
@@ -58,6 +61,69 @@ export function peopleRoutes(app: FastifyInstance, deps: Deps) {
     );
     await audit(deps, u, "save", "member", r.rows[0].id, { location_id: b.location_id });
     return r.rows[0];
+  });
+
+  // ---- importing a contact list (Excel, CSV or phone contacts) ----
+  // Step 1 reads the file and shows it back; step 2 saves the rows staff chose.
+
+  app.post("/api/members/import/read", { bodyLimit: 15 * 1024 * 1024 }, async (req) => {
+    const u = user(req);
+    const mine = locationsFor(u, "members");
+    if (mine !== null && mine.length === 0) throw new HttpError(403, "You don't have permission for this");
+    const b = z.object({ filename: z.string().max(200), data: z.string().max(14 * 1024 * 1024) }).parse(req.body);
+    let grid;
+    try { grid = readSpreadsheet(b.filename, Buffer.from(b.data, "base64")); }
+    catch (e) { throw new HttpError(400, e instanceof SpreadsheetError ? e.message : "We couldn't read that file. Save it as Excel (.xlsx) or CSV and try again."); }
+    if (!grid.length) throw new HttpError(400, "That file has no rows in it.");
+    if (grid.length > MAX_IMPORT + 1) throw new HttpError(400, `That file has ${grid.length} rows. Please import up to ${MAX_IMPORT} at a time.`);
+    return { rows: grid, guess: guessColumns(grid) };
+  });
+
+  const importBody = z.object({
+    location_id: nullableUuid,
+    lists: z.array(z.string()).min(1).default(["everyone"]),
+    consent_confirmed: z.literal(true, { errorMap: () => ({ message: "Please confirm everyone on the list agreed to receive messages" }) }),
+    members: z.array(z.object({ row: z.number().int(), name: z.string().max(200).nullish(), phone: z.string().max(60), email: z.string().max(200).nullish() })).min(1).max(MAX_IMPORT),
+  });
+
+  app.post("/api/members/import", { bodyLimit: 10 * 1024 * 1024 }, async (req) => {
+    const b = importBody.parse(req.body);
+    const u = requireCan(req, "members", b.location_id);
+    const result = { added: 0, updated: 0, opted_out: 0, duplicates: 0, invalid: [] as { row: number; phone: string; reason: string }[] };
+    const seen = new Set<string>();
+    const client = await db.connect();
+    try {
+      await client.query("begin");
+      for (const m of b.members) {
+        const phone = normalisePhone(m.phone);
+        if (!phone) { result.invalid.push({ row: m.row, phone: m.phone, reason: m.phone ? "not a phone number" : "no number" }); continue; }
+        if (seen.has(phone)) { result.duplicates++; continue; }
+        seen.add(phone);
+        const email = m.email && /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(m.email) ? m.email : null;
+        const name = m.name?.trim() || null;
+        const existing = (await client.query(`select id, opted_out_at from members where phone_e164 = $1`, [phone])).rows[0];
+        if (existing?.opted_out_at) { result.opted_out++; continue; } // never re-subscribe someone who said STOP
+        if (existing) {
+          await client.query(
+            `update members set name = coalesce(name, $2), email = coalesce(email, $3), location_id = coalesce(location_id, $4),
+               lists = array(select distinct unnest(lists || $5::text[])) where id = $1`,
+            [existing.id, name, email, b.location_id, b.lists],
+          );
+          result.updated++;
+        } else {
+          await client.query(
+            `insert into members (location_id, name, phone_e164, email, lists, consent_at, consent_source) values ($1,$2,$3,$4,$5,now(),'admin')`,
+            [b.location_id, name, phone, email, b.lists],
+          );
+          result.added++;
+        }
+      }
+      await client.query("commit");
+    } catch (e) { await client.query("rollback"); throw e; }
+    finally { client.release(); }
+    // Counts only: never put members' details in the audit log.
+    await audit(deps, u, "import", "member", null, { location_id: b.location_id, lists: b.lists, added: result.added, updated: result.updated, opted_out: result.opted_out, invalid: result.invalid.length });
+    return result;
   });
 
   app.patch<{ Params: { id: string } }>("/api/members/:id", async (req) => {

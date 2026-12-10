@@ -8,7 +8,11 @@ export type Db = pg.Pool;
 export type Queryable = pg.Pool | pg.PoolClient;
 
 export function createPool(url: string, ssl: boolean): pg.Pool {
-  return new pg.Pool({ connectionString: url, ssl: ssl ? { rejectUnauthorized: true } : undefined, max: 10 });
+  const pool = new pg.Pool({ connectionString: url, ssl: ssl ? { rejectUnauthorized: true } : undefined, max: 10 });
+  // An idle connection dropped by the database (e.g. Postgres restarting) must not crash the app;
+  // the pool opens a fresh connection on the next query.
+  pool.on("error", (e) => console.error("database connection lost:", e.message));
+  return pool;
 }
 
 export async function tx<T>(pool: pg.Pool, fn: (c: pg.PoolClient) => Promise<T>): Promise<T> {

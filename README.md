@@ -33,7 +33,7 @@ It only answers its keywords and button taps.
 Needs Node.js 20+, PostgreSQL 13+ and ffmpeg (for sermon clips).
 
 ```bash
-cd Apostolic_faith_communication
+cd afm-connect
 npm install
 cp .env.example .env            # then edit DATABASE_URL if needed
 ADMIN_EMAIL=you@apostolicfaith.org.uk npm run seed
@@ -52,7 +52,7 @@ npm test          # unit + integration tests (needs a test database; see tests/a
 npm run build
 ```
 
-GitHub runs the same checks on every change (`.github/workflows/ci.yml`).
+GitHub runs the same checks on every change (`.github/workflows/afm-connect.yml`).
 
 ## Documents
 
@@ -70,7 +70,7 @@ GitHub runs the same checks on every change (`.github/workflows/ci.yml`).
 ## Folder map
 
 ```
-Apostolic_faith_communication/
+afm-connect/
   server/            API, sign-in, scheduler (Node.js + TypeScript)
     channels/        one plug-in per platform (WhatsApp, WordPress, Meta, Telegram, email, assisted)
     modules/         memory verse cards; sermons/ (captions, moment picking, ffmpeg clip cutting, speech-to-text)

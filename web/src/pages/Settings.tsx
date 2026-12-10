@@ -4,7 +4,6 @@ import { api } from "../api";
 import { Checkboxes, ErrorNote, Field, fmtDateTime, Page } from "../ui";
 import { POST_CHANNELS } from "./Posts";
 
-const SERIES = ["Bible Study", "Answer", "Search", "Primary Pals", "Elementary"];
 const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 
 export default function SettingsPage() {
@@ -26,14 +25,33 @@ export default function SettingsPage() {
     <Page title="Settings" subtitle="National settings for the memory verse and “We're live” alerts, plus the activity log.">
       <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
         {v && (
-          <div className="card flex flex-col gap-3">
-            <h3 className="font-bold text-lg text-plum">Memory verse</h3>
-            <Field label="Take the Key Verse from" hint="The Sunday School series published weekly on apostolicfaith.org.uk"><select className="input" value={v.series} onChange={(e) => setV({ ...v, series: e.target.value })}>{SERIES.map((s) => <option key={s}>{s}</option>)}</select></Field>
-            <div className="grid grid-cols-2 gap-3">
-              <Field label="Post on"><select className="input" value={v.post_weekday} onChange={(e) => setV({ ...v, post_weekday: Number(e.target.value) })}>{DAYS.map((d, i) => <option key={d} value={i}>{d}</option>)}</select></Field>
-              <Field label="At (UK time)"><input className="input" type="time" value={v.post_time} onChange={(e) => setV({ ...v, post_time: e.target.value })} /></Field>
+          <div className="card flex flex-col gap-3 xl:col-span-2">
+            <h3 className="font-bold text-lg text-plum">Memory verse by age group</h3>
+            <p className="text-sm text-muted">Each group's Key Verse comes from this week's Sunday School lesson on apostolicfaith.org.uk. Turn on <b>Auto</b> to schedule it without waiting for approval (useful for testing).</p>
+            <Field label="Check the website every (hours)"><input className="input w-32" type="number" min={1} max={168} value={v.check_every_hours} onChange={(e) => setV({ ...v, check_every_hours: Number(e.target.value) })} /></Field>
+            <div className="overflow-x-auto">
+              <table className="w-full">
+                <thead><tr><th className="th">On</th><th className="th">Age group</th><th className="th">Post on</th><th className="th">At</th><th className="th">Auto</th><th className="th">Who (WhatsApp)</th><th className="th">Channels</th></tr></thead>
+                <tbody>
+                  {v.groups.map((g: any, i: number) => {
+                    const upd = (patch: any) => setV({ ...v, groups: v.groups.map((x: any, j: number) => (j === i ? { ...x, ...patch } : x)) });
+                    return (
+                      <tr key={g.key} className={g.enabled ? "" : "opacity-60"}>
+                        <td className="td"><input type="checkbox" checked={g.enabled} onChange={(e) => upd({ enabled: e.target.checked })} aria-label={`${g.name} on`} /></td>
+                        <td className="td"><b>{g.name}</b><div className="text-xs text-muted">{g.ages}</div></td>
+                        <td className="td"><select className="input min-w-[130px]" value={g.post_weekday} onChange={(e) => upd({ post_weekday: Number(e.target.value) })}>{DAYS.map((d, k) => <option key={d} value={k}>{d}</option>)}</select></td>
+                        <td className="td"><input className="input min-w-[120px]" type="time" value={g.post_time} onChange={(e) => upd({ post_time: e.target.value })} /></td>
+                        <td className="td"><input type="checkbox" checked={g.auto_approve} onChange={(e) => upd({ auto_approve: e.target.checked })} aria-label={`${g.name} auto-approve`} /></td>
+                        <td className="td"><select className="input min-w-[160px]" value={g.lists[0] ?? "everyone"} onChange={(e) => upd({ lists: [e.target.value] })}>
+                          {["everyone", "sunday_school", "youth", "workers", "women", "men", "choir", "young_at_heart", "welfare"].map((k) => <option key={k} value={k}>{k.replace(/_/g, " ")}</option>)}</select></td>
+                        <td className="td min-w-[320px]"><Checkboxes options={POST_CHANNELS} value={g.channels} onChange={(c) => upd({ channels: c })} /></td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
             </div>
-            <div><span className="label">Post to</span><Checkboxes options={POST_CHANNELS} value={v.channels ?? []} onChange={(c) => setV({ ...v, channels: c })} /></div>
+            <p className="text-xs text-muted">Elementary (2–5) and Primary Pals share a lesson, as do Search Junior and Senior, so one of each pair is off by default to avoid posting the same verse twice.</p>
             <ErrorNote error={saveV.error} />
             <button className="btn-primary self-start" onClick={() => saveV.mutate()}>{saveV.isSuccess ? "Saved ✓" : "Save"}</button>
           </div>

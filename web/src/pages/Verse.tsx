@@ -1,70 +1,111 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { BookOpen, Check, Download, RefreshCw, X } from "lucide-react";
+import { BookOpen, Check, Download, RefreshCw, Send, X } from "lucide-react";
 import { useState } from "react";
 import { api } from "../api";
-import { useApp } from "../App";
-import { Empty, ErrorNote, Field, fmtDate, Page, Status } from "../ui";
+import { Empty, ErrorNote, Field, fmtDate, fmtDateTime, Page, Status } from "../ui";
 
-interface Verse { id: string; week_of: string; series: string; reference: string; verse_text: string; lesson_title: string | null; source_url: string | null; status: string; image_id: string | null }
+interface Verse { id: string; week_of: string; series: string; reference: string; verse_text: string; lesson_title: string | null; source_url: string | null; status: string; image_id: string | null; publish_at?: string | null }
+interface Group { key: string; name: string; ages: string; enabled: boolean; theme: string; channels: string[]; post_weekday: number; post_time: string; auto_approve: boolean; verse: Verse | null }
+interface ThisWeek { week: string; check_every_hours: number; last_checked: string | null; groups: Group[]; other: Verse[] }
+interface ImportResult { group: string; status: string; reference?: string; detail?: string }
+
+const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+const THEME_BG: Record<string, string> = { adults: "bg-plum", youth: "bg-[#0B8A8F]", juniors: "bg-[#2D7FE0]", children: "bg-gold" };
+const RESULT_TEXT: Record<string, string> = {
+  imported: "new verse, waiting for approval", scheduled: "new verse, scheduled automatically", already_have: "already have this week's verse",
+  no_lesson: "no lesson found on the website", no_key_verse: "lesson has no Key Verse", error: "could not read the website",
+};
 
 export default function VersePage() {
-  const { me } = useApp();
   const qc = useQueryClient();
-  const verses = useQuery({ queryKey: ["verses"], queryFn: () => api<Verse[]>("/api/verses") });
-  const refresh = () => { qc.invalidateQueries({ queryKey: ["verses"] }); qc.invalidateQueries({ queryKey: ["dashboard"] }); };
-  const importNow = useMutation({ mutationFn: () => api<{ imported: boolean }>("/api/verses/import", { body: {} }), onSuccess: refresh });
+  const week = useQuery({ queryKey: ["verses-week"], queryFn: () => api<ThisWeek>("/api/verses/this-week") });
+  const history = useQuery({ queryKey: ["verses"], queryFn: () => api<Verse[]>("/api/verses") });
+  const refresh = () => { qc.invalidateQueries({ queryKey: ["verses-week"] }); qc.invalidateQueries({ queryKey: ["verses"] }); qc.invalidateQueries({ queryKey: ["dashboard"] }); };
+  const importNow = useMutation({ mutationFn: () => api<{ results: ImportResult[] }>("/api/verses/import", { body: {} }), onSuccess: refresh });
   const approve = useMutation({ mutationFn: (id: string) => api(`/api/verses/${id}/approve`, { body: {} }), onSuccess: refresh });
   const reject = useMutation({ mutationFn: (id: string) => api(`/api/verses/${id}/reject`, { body: {} }), onSuccess: refresh });
-  const [manual, setManual] = useState({ reference: "", verse_text: "" });
-  const add = useMutation({ mutationFn: () => api("/api/verses", { body: manual }), onSuccess: () => { setManual({ reference: "", verse_text: "" }); refresh(); } });
-  const current = verses.data?.[0];
+  const postNow = useMutation({
+    mutationFn: (id: string) => api<{ result: string; deliveries: { channel: string; status: string; detail: string | null }[] }>(`/api/verses/${id}/post-now`, { body: {} }),
+    onSuccess: refresh,
+  });
+  const [manual, setManual] = useState({ reference: "", verse_text: "", series: "Bible Study" });
+  const add = useMutation({ mutationFn: () => api("/api/verses", { body: manual }), onSuccess: () => { setManual({ ...manual, reference: "", verse_text: "" }); refresh(); } });
+  const w = week.data;
 
   return (
     <Page title="Memory verse"
-      subtitle="Each week the Key Verse is taken from the Sunday School lesson on apostolicfaith.org.uk, made into a card, and posted everywhere once approved."
-      actions={<button className="btn-outline" onClick={() => importNow.mutate()} disabled={importNow.isPending}><RefreshCw size={16} />{importNow.isPending ? "Checking…" : "Check for this week's verse"}</button>}>
-      {importNow.data && !importNow.data.imported && <div className="rounded-xl bg-plum-100 px-4 py-3 text-sm">Nothing new found: this week's verse is already here, or the lesson isn't published yet.</div>}
-      <ErrorNote error={importNow.error ?? approve.error ?? reject.error} />
-      <div className="grid grid-cols-1 xl:grid-cols-[1.3fr_1fr] gap-4">
-        <div className="card">
-          {!current ? <Empty>No verse yet. Click “Check for this week's verse”, or add one by hand.</Empty> : (
-            <div className="grid grid-cols-1 md:grid-cols-[300px_1fr] gap-5 items-start">
-              {current.image_id && <img src={`/media/${current.image_id}`} alt={`Memory verse card: ${current.reference}`} className="rounded-2xl w-full shadow-card" />}
-              <div className="flex flex-col gap-3">
-                <div className="flex items-center gap-2"><Status value={current.status} /><span className="text-sm text-muted">Week of {fmtDate(current.week_of)} · {current.series}</span></div>
-                <div className="font-serif text-2xl font-bold text-plum">{current.reference}</div>
-                <p className="font-serif text-lg leading-relaxed">“{current.verse_text}”</p>
-                {current.source_url && <a href={current.source_url} target="_blank" rel="noreferrer" className="text-sm text-plum-500 font-bold">From: {current.lesson_title ?? "Sunday School lesson"}</a>}
-                <div className="flex flex-wrap gap-2 mt-2">
-                  {current.status === "suggested" && <>
-                    <button className="btn-green" onClick={() => approve.mutate(current.id)}><Check size={16} />Approve and schedule</button>
-                    <button className="btn-danger" onClick={() => reject.mutate(current.id)}><X size={16} />Reject</button>
-                  </>}
-                  {current.image_id && <a className="btn-outline" href={`/media/${current.image_id}`} download={`memory-verse-${current.week_of}.png`}><Download size={16} />Download card</a>}
-                </div>
-                {current.status === "suggested" && <p className="text-xs text-muted">Approving schedules the card for the time set in Settings (Monday 7am by default) on WhatsApp, Facebook, Instagram, website and Telegram.</p>}
-              </div>
-            </div>
-          )}
+      subtitle={<>Each age group's Key Verse is read from this week's Sunday School lesson on apostolicfaith.org.uk{w && <> · checked every {w.check_every_hours} hours{w.last_checked && <>, last {fmtDateTime(w.last_checked)}</>}</>}.</>}
+      actions={<button className="btn-outline" onClick={() => importNow.mutate()} disabled={importNow.isPending}><RefreshCw size={16} className={importNow.isPending ? "animate-spin" : ""} />{importNow.isPending ? "Checking the website…" : "Check the website now"}</button>}>
+      {importNow.data && (
+        <div className="card py-3 text-sm flex flex-wrap gap-x-6 gap-y-1">
+          {importNow.data.results.length === 0 ? "No age groups are switched on (Settings)." : importNow.data.results.map((r) => (
+            <span key={r.group}><b>{r.group}:</b> {RESULT_TEXT[r.status] ?? r.status}{r.reference ? ` (${r.reference})` : ""}</span>
+          ))}
         </div>
+      )}
+      {postNow.data && (
+        <div className="card py-3 text-sm">
+          <b>Sent now ({postNow.data.result}).</b>{" "}
+          {postNow.data.deliveries.map((d) => <span key={d.channel} className="mr-3">{d.channel}: <Status value={d.status} /> {d.status !== "sent" && <span className="text-muted">{d.detail}</span>}</span>)}
+        </div>
+      )}
+      <ErrorNote error={importNow.error ?? approve.error ?? reject.error ?? postNow.error} />
+
+      <div className="grid grid-cols-1 md:grid-cols-2 2xl:grid-cols-3 gap-4">
+        {w?.groups.filter((g) => g.enabled || g.verse).map((g) => (
+          <div key={g.key} className="card p-0 overflow-hidden flex flex-col">
+            <div className={`${THEME_BG[g.theme] ?? "bg-plum"} ${g.theme === "children" ? "text-plum" : "text-white"} px-4 py-2.5 flex justify-between items-center`}>
+              <b className="font-serif text-lg">{g.name}</b><span className="text-sm opacity-90">{g.ages}</span>
+            </div>
+            <div className="p-4 flex flex-col gap-3 flex-1">
+              {!g.verse ? <Empty>No verse yet this week. Click “Check the website now”.</Empty> : (
+                <>
+                  <div className="flex gap-3">
+                    {g.verse.image_id && <img src={`/media/${g.verse.image_id}`} alt={`Memory verse card for ${g.name}: ${g.verse.reference}`} className="w-24 h-24 sm:w-32 sm:h-32 rounded-xl shadow-card shrink-0" />}
+                    <div className="min-w-0">
+                      <div className="font-serif font-bold text-plum">{g.verse.reference}</div>
+                      <p className="text-sm line-clamp-4">“{g.verse.verse_text}”</p>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
+                    <Status value={g.verse.status} />
+                    {g.verse.status === "approved" && g.verse.publish_at && <span>goes out {fmtDateTime(g.verse.publish_at)}</span>}
+                    {g.verse.status === "suggested" && <span>{g.auto_approve ? "auto-approve is on" : `will go out ${DAYS[g.post_weekday]} ${g.post_time} once approved`}</span>}
+                    {g.verse.source_url && <a className="text-plum-500 font-bold" href={g.verse.source_url} target="_blank" rel="noreferrer">{g.verse.lesson_title ?? "lesson"}</a>}
+                  </div>
+                  <div className="text-xs text-muted">To: {g.channels.join(", ")}</div>
+                  <div className="flex flex-wrap gap-2 mt-auto">
+                    {["suggested", "rejected"].includes(g.verse.status) && <button className="btn-green px-3 py-1" onClick={() => approve.mutate(g.verse!.id)}><Check size={14} />Approve</button>}
+                    <button className="btn-outline px-3 py-1" title="Send it now to this group's channels (for testing)" onClick={() => confirm(`Send the ${g.name} verse now to ${g.channels.join(", ")}?`) && postNow.mutate(g.verse!.id)} disabled={postNow.isPending}><Send size={14} />Post now</button>
+                    {g.verse.status !== "rejected" && g.verse.status !== "posted" && <button className="btn-danger px-3 py-1" onClick={() => reject.mutate(g.verse!.id)}><X size={14} /></button>}
+                    {g.verse.image_id && <a className="btn-outline px-3 py-1" href={`/media/${g.verse.image_id}`} download={`memory-verse-${g.key}-${g.verse.week_of}.png`}><Download size={14} /></a>}
+                  </div>
+                </>
+              )}
+            </div>
+          </div>
+        ))}
+      </div>
+
+      <div className="grid grid-cols-1 xl:grid-cols-[1fr_1.4fr] gap-4">
         <div className="card flex flex-col gap-3">
           <h3 className="font-bold text-lg text-plum flex items-center gap-2"><BookOpen size={18} />Add a verse by hand</h3>
-          <p className="text-sm text-muted">For special weeks (Camp Meeting, Easter, Christmas) or a different series.</p>
-          {me && <>
-            <Field label="Reference"><input className="input" value={manual.reference} onChange={(e) => setManual({ ...manual, reference: e.target.value })} placeholder="e.g. Psalm 91:1" /></Field>
-            <Field label="Verse (KJV)"><textarea className="input" rows={4} value={manual.verse_text} onChange={(e) => setManual({ ...manual, verse_text: e.target.value })} /></Field>
-            <ErrorNote error={add.error} />
-            <button className="btn-primary" onClick={() => add.mutate()} disabled={add.isPending || !manual.reference || !manual.verse_text}>Make the card</button>
-          </>}
+          <p className="text-sm text-muted">For special weeks (Camp Meeting, Easter, Christmas), or to replace this week's verse for one age group.</p>
+          <Field label="Age group"><select className="input" value={manual.series} onChange={(e) => setManual({ ...manual, series: e.target.value })}>
+            {w?.groups.map((g) => <option key={g.key} value={g.name}>{g.name} ({g.ages})</option>)}<option value="Manual">Everyone (special)</option></select></Field>
+          <Field label="Reference"><input className="input" value={manual.reference} onChange={(e) => setManual({ ...manual, reference: e.target.value })} placeholder="e.g. Psalm 91:1" /></Field>
+          <Field label="Verse (KJV)"><textarea className="input" rows={3} value={manual.verse_text} onChange={(e) => setManual({ ...manual, verse_text: e.target.value })} /></Field>
+          <ErrorNote error={add.error} />
+          <button className="btn-primary" onClick={() => add.mutate()} disabled={add.isPending || !manual.reference || !manual.verse_text}>Make the card</button>
         </div>
-      </div>
-      <div className="card overflow-x-auto">
-        <h3 className="font-bold text-lg text-plum mb-2">Previous weeks</h3>
-        <table className="w-full"><tbody>
-          {verses.data?.slice(1).map((v) => (
-            <tr key={v.id}><td className="td w-40">{fmtDate(v.week_of)}</td><td className="td font-bold">{v.reference}</td><td className="td text-muted">{v.verse_text.slice(0, 90)}…</td><td className="td"><Status value={v.status} /></td></tr>
-          ))}
-        </tbody></table>
+        <div className="card overflow-x-auto">
+          <h3 className="font-bold text-lg text-plum mb-2">Previous weeks</h3>
+          <table className="w-full"><tbody>
+            {history.data?.filter((v) => v.week_of.slice(0, 10) !== w?.week).slice(0, 40).map((v) => (
+              <tr key={v.id}><td className="td w-36">{fmtDate(v.week_of)}</td><td className="td">{v.series}</td><td className="td font-bold">{v.reference}</td><td className="td"><Status value={v.status} /></td></tr>
+            ))}
+          </tbody></table>
+        </div>
       </div>
     </Page>
   );

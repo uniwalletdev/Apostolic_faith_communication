@@ -1,0 +1,265 @@
+import { randomBytes } from "node:crypto";
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import { jwtVerify, SignJWT } from "jose";
+import { z } from "zod";
+import { HttpError, requireCan } from "../auth.js";
+import { plugin } from "../channels/index.js";
+import { callJson } from "../channels/types.js";
+import { decryptJson, encryptJson } from "../lib/crypto.js";
+import type { Deps } from "../services/publish.js";
+import { audit, nullableUuid, user, uuid } from "./util.js";
+
+// One-click connections. Instead of copying IDs and tokens out of developer
+// dashboards, staff press "Connect", sign in to the platform and pick the
+// church account. AFM Connect fetches the IDs and long-lasting tokens itself.
+//
+//   Facebook + Instagram  Facebook sign-in, then pick the church Page
+//   WhatsApp              Meta's Embedded Signup pop-up (keeps the Business app)
+//   Website (WordPress)   WordPress's own "Approve" screen for app passwords
+//   Telegram              paste the bot token; we find the channel ourselves
+//
+// Facebook and WhatsApp need one Meta app, set up once when AFM Connect is
+// installed (META_APP_ID / META_APP_SECRET); see docs/CONNECTIONS.md.
+
+const enc = (s: string) => new TextEncoder().encode(s);
+const META_SCOPES = ["pages_show_list", "pages_manage_posts", "pages_read_engagement", "business_management", "instagram_basic", "instagram_content_publish"];
+const WP_APP_ID = "7f4a6c1e-2b0d-4a8e-9c53-afc0c0ec7e01"; // fixed id so WordPress groups AFM Connect's passwords
+
+interface MetaPage { id: string; name: string; access_token: string; picture?: { data?: { url?: string } }; instagram_business_account?: { id: string; username?: string } }
+
+export function connectRoutes(app: FastifyInstance, deps: Deps) {
+  const { db, cfg } = deps;
+  const graph = `https://graph.facebook.com/${cfg.meta.apiVersion}`;
+  const metaReady = () => !!(cfg.meta.appId && cfg.meta.appSecret);
+
+  const signState = (data: Record<string, unknown>) =>
+    new SignJWT(data).setProtectedHeader({ alg: "HS256" }).setExpirationTime("20m").sign(enc(cfg.sessionSecret));
+  async function readState(req: FastifyRequest, state: string | undefined, kind: string) {
+    if (!state) throw new HttpError(400, "The sign-in link is incomplete. Please try again.");
+    let payload;
+    try { payload = (await jwtVerify(state, enc(cfg.sessionSecret))).payload; }
+    catch { throw new HttpError(400, "That sign-in took too long. Please press Connect again."); }
+    if (payload.kind !== kind) throw new HttpError(400, "Wrong sign-in link");
+    const u = req.user;
+    if (!u || u.id !== payload.uid) throw new HttpError(401, "Please sign in to AFM Connect in this browser, then press Connect again.");
+    const location = (payload.location as string | null) ?? null;
+    requireCan(req, "manage", location);
+    return { u, location, site: payload.site as string | undefined };
+  }
+  /** Sends the browser back to the Connections page with a message. */
+  const back = (reply: FastifyReply, q: Record<string, string>) =>
+    reply.redirect(`${cfg.publicBaseUrl}/connections?${new URLSearchParams(q)}`);
+  const fail = (reply: FastifyReply, e: unknown) =>
+    back(reply, { connect_error: e instanceof Error ? e.message.replace(/^\d{3} /, "") : "Something went wrong" });
+
+  /** Saves (or replaces) a connection and checks it works. */
+  async function save(u: Parameters<typeof audit>[1], location: string | null, channel: string, label: string, config: Record<string, string>, secrets: Record<string, string>) {
+    const r = await db.query(
+      `insert into connections (location_id, channel, label, config, secret_enc, status) values ($1,$2,$3,$4,$5,'connected')
+       on conflict (coalesce(location_id, '00000000-0000-0000-0000-000000000000'::uuid), channel)
+       do update set label = excluded.label, config = excluded.config, secret_enc = excluded.secret_enc, status = 'connected', last_error = null
+       returning id`,
+      [location, channel, label, config, encryptJson(secrets, cfg.encryptionKey)],
+    );
+    const id = r.rows[0].id as string;
+    await audit(deps, u, "connect", "connection", id, { channel, location_id: location, label });
+    const p = plugin(channel as never);
+    if (p?.test) {
+      try {
+        await p.test({ db, publicBaseUrl: cfg.publicBaseUrl, fetch: deps.fetch, connection: { config, secrets } });
+        await db.query(`update connections set last_checked_at = now() where id = $1`, [id]);
+      } catch (e) {
+        await db.query(`update connections set status = 'error', last_checked_at = now(), last_error = $2 where id = $1`, [id, (e as Error).message]);
+      }
+    }
+    return id;
+  }
+
+  // What can be connected with one click on this installation.
+  app.get("/api/connect/options", async (req) => {
+    user(req);
+    return {
+      meta: metaReady(),
+      whatsapp: metaReady() && !!cfg.meta.whatsappConfigId,
+      metaAppId: cfg.meta.appId || null,
+      whatsappConfigId: cfg.meta.whatsappConfigId || null,
+      apiVersion: cfg.meta.apiVersion,
+      // Shown to whoever sets up the Meta app, so they can paste them in.
+      setup: { facebookRedirect: `${cfg.publicBaseUrl}/api/connect/meta/callback`, appDomain: new URL(cfg.publicBaseUrl).hostname },
+    };
+  });
+
+  // ---------------------------------------------------------------- Facebook + Instagram
+
+  app.post("/api/connect/meta/start", async (req) => {
+    const b = z.object({ location_id: nullableUuid }).parse(req.body);
+    const u = requireCan(req, "manage", b.location_id);
+    if (!metaReady()) throw new HttpError(400, "One-click Facebook isn't set up on this installation yet. Use \"Enter details by hand\", or ask whoever installed AFM Connect to add the Meta app (docs/CONNECTIONS.md).");
+    const state = await signState({ kind: "meta", uid: u.id, location: b.location_id });
+    const url = `https://www.facebook.com/${cfg.meta.apiVersion}/dialog/oauth?` + new URLSearchParams({
+      client_id: cfg.meta.appId, redirect_uri: `${cfg.publicBaseUrl}/api/connect/meta/callback`, state, response_type: "code", scope: META_SCOPES.join(","),
+    });
+    return { url };
+  });
+
+  app.get<{ Querystring: Record<string, string> }>("/api/connect/meta/callback", async (req, reply) => {
+    try {
+      if (req.query.error) return back(reply, { connect_error: "Facebook sign-in was cancelled." });
+      const { u, location } = await readState(req, req.query.state, "meta");
+      const short = await callJson<{ access_token: string }>(deps.fetch, `${graph}/oauth/access_token?` + new URLSearchParams({
+        client_id: cfg.meta.appId, client_secret: cfg.meta.appSecret, redirect_uri: `${cfg.publicBaseUrl}/api/connect/meta/callback`, code: req.query.code ?? "",
+      }));
+      // A long-lived user token gives Page tokens that do not expire.
+      const long = await callJson<{ access_token: string }>(deps.fetch, `${graph}/oauth/access_token?` + new URLSearchParams({
+        grant_type: "fb_exchange_token", client_id: cfg.meta.appId, client_secret: cfg.meta.appSecret, fb_exchange_token: short.access_token,
+      }));
+      const pages = await callJson<{ data: MetaPage[] }>(deps.fetch, `${graph}/me/accounts?` + new URLSearchParams({
+        fields: "id,name,access_token,picture{url},instagram_business_account{id,username}", limit: "100", access_token: long.access_token,
+      }));
+      if (!pages.data?.length) return back(reply, { connect_error: "Your Facebook account doesn't manage any Pages, or you didn't tick the church Page. Ask a Page admin to add you, then try again." });
+      const s = await db.query(`insert into connect_sessions (user_id, location_id, provider, data_enc) values ($1,$2,'meta',$3) returning id`,
+        [u.id, location, encryptJson({ pages: pages.data }, cfg.encryptionKey)]);
+      return back(reply, { pick: s.rows[0].id });
+    } catch (e) { return fail(reply, e); }
+  });
+
+  async function loadSession(req: FastifyRequest, id: string) {
+    const u = user(req);
+    const s = (await db.query(`select * from connect_sessions where id = $1 and user_id = $2 and expires_at > now()`, [uuid.parse(id), u.id])).rows[0];
+    if (!s) throw new HttpError(404, "This sign-in has expired. Please press Connect again.");
+    return { u, s, data: decryptJson<{ pages: MetaPage[] }>(s.data_enc, cfg.encryptionKey) };
+  }
+
+  /** The Pages to choose from (never the tokens). */
+  app.get<{ Params: { id: string } }>("/api/connect/sessions/:id", async (req) => {
+    const { s, data } = await loadSession(req, req.params.id);
+    return {
+      location_id: s.location_id,
+      pages: data.pages.map((p) => ({ id: p.id, name: p.name, picture: p.picture?.data?.url ?? null, instagram: p.instagram_business_account ? { id: p.instagram_business_account.id, username: p.instagram_business_account.username ?? null } : null })),
+    };
+  });
+
+  app.post<{ Params: { id: string } }>("/api/connect/sessions/:id/choose", async (req) => {
+    const b = z.object({ page_id: z.string(), facebook: z.boolean().default(true), instagram: z.boolean().default(true) }).parse(req.body);
+    const { u, s, data } = await loadSession(req, req.params.id);
+    requireCan(req, "manage", s.location_id);
+    const page = data.pages.find((p) => p.id === b.page_id);
+    if (!page) throw new HttpError(400, "Choose one of the Pages listed");
+    const done: string[] = [];
+    if (b.facebook) {
+      await save(u, s.location_id, "facebook", page.name, { page_id: page.id, api_version: cfg.meta.apiVersion }, { page_token: page.access_token });
+      done.push("facebook");
+    }
+    const ig = page.instagram_business_account;
+    if (b.instagram && ig) {
+      await save(u, s.location_id, "instagram", ig.username ? `@${ig.username}` : page.name, { ig_user_id: ig.id, api_version: cfg.meta.apiVersion }, { access_token: page.access_token });
+      done.push("instagram");
+    }
+    await db.query(`delete from connect_sessions where id = $1 or expires_at < now()`, [s.id]);
+    return { connected: done, instagramMissing: b.instagram && !ig };
+  });
+
+  // ---------------------------------------------------------------- WhatsApp (Embedded Signup)
+
+  app.post("/api/connect/whatsapp", async (req) => {
+    const b = z.object({
+      location_id: nullableUuid,
+      code: z.string().min(4),
+      phone_number_id: z.string().regex(/^\d+$/),
+      waba_id: z.string().regex(/^\d+$/),
+      /** true when the number stays on the WhatsApp Business app too (Coexistence). */
+      coexistence: z.boolean().default(true),
+    }).parse(req.body);
+    const u = requireCan(req, "manage", b.location_id);
+    if (!metaReady() || !cfg.meta.whatsappConfigId) throw new HttpError(400, "One-click WhatsApp isn't set up on this installation yet. Use \"Enter details by hand\".");
+    const f = deps.fetch;
+    const token = (await callJson<{ access_token: string }>(f, `${graph}/oauth/access_token?` + new URLSearchParams({
+      client_id: cfg.meta.appId, client_secret: cfg.meta.appSecret, code: b.code,
+    }))).access_token;
+    const auth = { Authorization: `Bearer ${token}` };
+    // Let our app receive this number's messages.
+    await callJson(f, `${graph}/${b.waba_id}/subscribed_apps`, { method: "POST", headers: auth });
+    // A brand-new Cloud API number must be registered; a Coexistence number already is.
+    if (!b.coexistence) {
+      const pin = String(100000 + (randomBytes(4).readUInt32BE(0) % 900000));
+      await callJson(f, `${graph}/${b.phone_number_id}/register`, {
+        method: "POST", headers: { ...auth, "Content-Type": "application/json" }, body: JSON.stringify({ messaging_product: "whatsapp", pin }),
+      });
+    }
+    const info = await callJson<{ display_phone_number?: string; verified_name?: string }>(f, `${graph}/${b.phone_number_id}?fields=display_phone_number,verified_name`, { headers: auth });
+    const verifyToken = randomBytes(18).toString("base64url");
+    const id = await save(u, b.location_id, "whatsapp", info.verified_name ?? "WhatsApp",
+      { phone_number_id: b.phone_number_id, waba_id: b.waba_id, display_number: (info.display_phone_number ?? "").replace(/\D/g, ""), api_version: cfg.meta.apiVersion },
+      { access_token: token, app_secret: cfg.meta.appSecret, verify_token: verifyToken });
+    // Point the Meta app's webhook at AFM Connect. Meta checks it straight away,
+    // which works because the connection (with its verify token) is saved above.
+    let webhook = "Webhook set automatically.";
+    try {
+      await callJson(f, `${graph}/${cfg.meta.appId}/subscriptions`, {
+        method: "POST",
+        body: new URLSearchParams({
+          object: "whatsapp_business_account", callback_url: `${cfg.mediaBaseUrl}/webhooks/whatsapp`, fields: "messages",
+          verify_token: verifyToken, access_token: `${cfg.meta.appId}|${cfg.meta.appSecret}`,
+        }),
+      });
+    } catch (e) {
+      webhook = `Connected, but the webhook could not be set automatically (${(e as Error).message}). Members' replies won't arrive until it is; see docs/CONNECTIONS.md.`;
+      await db.query(`update connections set last_error = $2 where id = $1`, [id, webhook]);
+    }
+    return { id, name: info.verified_name ?? null, number: info.display_phone_number ?? null, webhook };
+  });
+
+  // ---------------------------------------------------------------- Website (WordPress)
+
+  app.post("/api/connect/website/start", async (req) => {
+    const b = z.object({ location_id: nullableUuid, site_url: z.string().min(4) }).parse(req.body);
+    const u = requireCan(req, "manage", b.location_id);
+    let site = b.site_url.trim().replace(/\/+$/, "");
+    if (!/^https?:\/\//i.test(site)) site = `https://${site}`;
+    let authUrl: string | undefined;
+    try {
+      const res = await deps.fetch(`${site}/wp-json/`, { headers: { Accept: "application/json" } });
+      const data = res.ok ? await res.json() as any : null;
+      authUrl = data?.authentication?.["application-passwords"]?.endpoints?.authorization;
+      if (data?.url) site = String(data.url).replace(/\/+$/, "");
+    } catch { /* not reachable or not WordPress */ }
+    if (!authUrl) throw new HttpError(400, "That website doesn't offer WordPress sign-in (it may not be WordPress, or application passwords are switched off). You can still enter details by hand.");
+    const state = await signState({ kind: "website", uid: u.id, location: b.location_id, site });
+    const cb = `${cfg.publicBaseUrl}/api/connect/website/callback?state=${encodeURIComponent(state)}`;
+    return { url: `${authUrl}?` + new URLSearchParams({ app_name: "AFM Connect", app_id: WP_APP_ID, success_url: cb, reject_url: `${cb}&rejected=1` }) };
+  });
+
+  app.get<{ Querystring: Record<string, string> }>("/api/connect/website/callback", async (req, reply) => {
+    try {
+      if (req.query.rejected || req.query.success === "false") return back(reply, { connect_error: "The website connection was not approved." });
+      const { u, location, site } = await readState(req, req.query.state, "website");
+      if (!req.query.user_login || !req.query.password) throw new Error("WordPress did not send the app password back. Please try again.");
+      const host = new URL(site!).hostname;
+      await save(u, location, "website", host, { site_url: (req.query.site_url || site!).replace(/\/+$/, ""), username: req.query.user_login }, { app_password: req.query.password });
+      return back(reply, { connected: "website" });
+    } catch (e) { return fail(reply, e); }
+  });
+
+  // ---------------------------------------------------------------- Telegram
+
+  const tg = (token: string, method: string) => callJson<any>(deps.fetch, `https://api.telegram.org/bot${encodeURIComponent(token).replace(/%3A/gi, ":")}/${method}`);
+
+  app.post("/api/connect/telegram/check", async (req) => {
+    user(req);
+    const b = z.object({ token: z.string().trim().regex(/^\d+:[\w-]{20,}$/, "That doesn't look like a bot token. It looks like 123456789:AAH…") }).parse(req.body);
+    let me;
+    try { me = (await tg(b.token, "getMe")).result; }
+    catch { throw new HttpError(400, "Telegram didn't accept that token. Copy it again from @BotFather."); }
+    // Channels and groups the bot has been added to, newest first.
+    const updates = (await tg(b.token, `getUpdates?allowed_updates=${encodeURIComponent(JSON.stringify(["my_chat_member", "channel_post", "message"]))}`).catch(() => ({ result: [] }))).result as any[];
+    const chats = new Map<string, { id: string; title: string; type: string; username: string | null; admin: boolean }>();
+    for (const up of [...updates].reverse()) {
+      const m = up.my_chat_member, chat = m?.chat ?? up.channel_post?.chat ?? up.message?.chat;
+      if (!chat || chat.type === "private") continue;
+      const key = String(chat.id);
+      if (chats.has(key)) continue;
+      chats.set(key, { id: key, title: chat.title ?? chat.username ?? key, type: chat.type, username: chat.username ?? null, admin: m ? ["administrator", "creator"].includes(m.new_chat_member?.status) : chat.type === "channel" });
+    }
+    return { bot: { username: me.username, name: me.first_name }, chats: [...chats.values()] };
+  });
+}

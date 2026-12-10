@@ -8,7 +8,6 @@ import { renderVerseCard } from "./verseCard.js";
 // Answer, Search, Primary Pals…). Each lesson page has a "Key Verse". We use
 // it as the week's memory verse: import → admin approves → posted everywhere.
 
-export const SERIES = ["Bible Study", "Answer", "Search", "Primary Pals", "Elementary"];
 
 export interface FeedItem { title: string; link: string; published: Date }
 
@@ -57,45 +56,6 @@ export function weekOf(date: Date, tz = "Europe/London"): string {
   const back = (w.weekday + 6) % 7; // days since Monday
   const monday = new Date(Date.UTC(w.year, w.month - 1, w.day - back));
   return monday.toISOString().slice(0, 10);
-}
-
-export async function makeVerseImage(db: Db, verse: string, reference: string, week: string): Promise<string> {
-  const subtitle = "Week of " + formatLocal(new Date(week + "T12:00:00Z"), "Europe/London", { day: "numeric", month: "long", year: "numeric" });
-  const png = await renderVerseCard({ verse, reference, subtitle });
-  const r = await db.query(
-    `insert into media (filename, content_type, bytes, width, height) values ($1,'image/png',$2,1080,1080) returning id`,
-    [`memory-verse-${week}.png`, png],
-  );
-  return r.rows[0].id;
-}
-
-/**
- * Imports this week's key verse if it is not there yet. Returns the verse id,
- * or null when nothing new was found.
- */
-export async function importWeeklyVerse(db: Db, opts: { feedUrl: string; series: string; fetch?: typeof fetch; now?: Date }): Promise<string | null> {
-  const f = opts.fetch ?? fetch;
-  const week = weekOf(opts.now ?? new Date());
-  const exists = await db.query(`select id from memory_verses where week_of = $1 and series = $2`, [week, opts.series]);
-  if (exists.rowCount) return null;
-
-  const feed = await f(opts.feedUrl, { headers: { "User-Agent": "AFM-Connect/1.0" } });
-  if (!feed.ok) throw new Error(`Sunday School feed returned ${feed.status}`);
-  const lesson = pickLesson(parseFeed(await feed.text()), opts.series);
-  if (!lesson) return null;
-
-  const page = await f(lesson.link, { headers: { "User-Agent": "AFM-Connect/1.0" } });
-  if (!page.ok) throw new Error(`Lesson page returned ${page.status}`);
-  const kv = extractKeyVerse(await page.text());
-  if (!kv) return null;
-
-  const imageId = await makeVerseImage(db, kv.verse, kv.reference, week);
-  const r = await db.query(
-    `insert into memory_verses (week_of, series, reference, verse_text, lesson_title, source_url, image_id)
-     values ($1,$2,$3,$4,$5,$6,$7) on conflict (week_of, series) do nothing returning id`,
-    [week, opts.series, kv.reference, kv.verse, lesson.title, lesson.link, imageId],
-  );
-  return r.rows[0]?.id ?? null;
 }
 
 /** When an approved verse should go out: the configured weekday/time in its week (or now, if that has passed). */

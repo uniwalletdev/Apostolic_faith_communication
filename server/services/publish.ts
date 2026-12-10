@@ -93,6 +93,7 @@ export async function publishPost(deps: Deps, postId: string): Promise<string> {
   const final = failed === 0 ? "published" : failed === statuses.length ? "failed" : "partly_failed";
   await db.query(`update posts set status = $2, updated_at = now() where id = $1`, [postId, final]);
   if (final !== "failed") await db.query(`update sermon_clips set status = 'posted' where post_id = $1 and status = 'approved'`, [postId]);
+  if (final !== "failed") await db.query(`update memory_verses set status = 'posted' where post_id = $1 and status = 'approved'`, [postId]);
   deps.log.info({ postId, final }, "post published");
   return final;
 }

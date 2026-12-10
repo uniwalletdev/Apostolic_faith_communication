@@ -78,6 +78,19 @@ Mental Health Awareness, Young @ Heart 65+, prayer requests, testimonies, devoti
 After sending, each channel shows **Sent**, **Volunteer to post** (it's in the Outbox) or **Failed** (with the reason).
 Failed posts are retried automatically.
 
+## Importing a contact list
+
+**Members › Import from Excel / CSV** takes an Excel workbook (.xlsx), a CSV or tab-separated file, or contacts
+exported from a phone (.vcf). Up to 5,000 people at a time. Old Excel 97–2003 files (.xls) need saving as .xlsx or CSV first.
+
+1. Choose or drop the file. AFM Connect finds the number, name (or first name and surname) and email columns; change them if it guessed wrong.
+2. Check the first five rows in the preview, pick the location and lists, and confirm everyone on the list agreed to receive messages.
+3. Import. Numbers without a country code are treated as UK (Excel's lost leading 0 is put back).
+   People already on the list are updated, not duplicated. **Anyone who replied STOP before is skipped**; they can rejoin by sending JOIN.
+
+Only import people who have agreed to hear from the church. Their names are not written to the audit log; only the counts are.
+Imported people have not messaged the church yet, so they show as *Lapsed* until they send AMEN or tap a button.
+
 ## WhatsApp: what members do
 
 Share the **JOIN link** (Members or Locations page). It opens WhatsApp with `JOIN BEXLEY` (or the location code)

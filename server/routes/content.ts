@@ -5,7 +5,8 @@ import { can, HttpError, requireCan } from "../auth.js";
 import { CHANNELS } from "../lib/format.js";
 import { describeRule, occurrences, presetToRule, validateRule, type RepeatPreset } from "../lib/recurrence.js";
 import { fromWallTime } from "../lib/time.js";
-import { importWeeklyVerse, makeVerseImage, SERIES, verseSendTime, weekOf } from "../modules/memoryVerse.js";
+import { weekOf } from "../modules/memoryVerse.js";
+import { groupForSeries, importThisWeek, makeGroupVerseImage, normaliseVerseSettings, scheduleVerse } from "../modules/sundaySchool.js";
 import { publishPost, type Deps } from "../services/publish.js";
 import { audit, bind, nullableUuid, rowOr404, scopeFilter, user, uuid } from "./util.js";
 
@@ -241,56 +242,87 @@ export function contentRoutes(app: FastifyInstance, deps: Deps) {
     if (!(can(u, action, null) || (hq && can(u, action, hq)))) throw new HttpError(403, "Only national admins or HQ admins and pastors can do this");
     return u;
   }
+  const verseSettings = async () => normaliseVerseSettings((await db.query(`select value from settings where key = 'memory_verse'`)).rows[0]?.value ?? {});
+
   app.get("/api/verses", async (req) => {
     user(req);
-    return (await db.query(`select * from memory_verses order by week_of desc, series limit 52`)).rows;
+    return (await db.query(`select * from memory_verses order by week_of desc, series limit 120`)).rows;
+  });
+
+  /** This week's verse for each age group, with that group's settings. */
+  app.get("/api/verses/this-week", async (req) => {
+    user(req);
+    const settings = await verseSettings();
+    const week = weekOf(new Date());
+    const rows = (await db.query(
+      `select v.*, p.publish_at, p.status as post_status from memory_verses v left join posts p on p.id = v.post_id where v.week_of = $1`, [week],
+    )).rows;
+    return {
+      week, check_every_hours: settings.check_every_hours,
+      last_checked: (await db.query(`select value from settings where key = 'memory_verse_checked'`)).rows[0]?.value?.at ?? null,
+      groups: settings.groups.map((g) => ({ ...g, verse: rows.find((r) => r.series === g.name) ?? null })),
+      other: rows.filter((r) => !settings.groups.some((g) => g.name === r.series)),
+    };
   });
 
   app.post("/api/verses", async (req) => {
     const u = await requireHq(req, "edit_content");
     const b = z.object({ reference: z.string().min(3), verse_text: z.string().min(5).max(600), week_of: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(), series: z.string().default("Manual") }).parse(req.body);
     const week = b.week_of ?? weekOf(new Date());
-    const imageId = await makeVerseImage(db, b.verse_text, b.reference, week);
+    const g = groupForSeries(await verseSettings(), b.series);
+    const imageId = await makeGroupVerseImage(db, b.verse_text, b.reference, week, g);
     const r = await db.query(
       `insert into memory_verses (week_of, series, reference, verse_text, image_id) values ($1,$2,$3,$4,$5)
-       on conflict (week_of, series) do update set reference=excluded.reference, verse_text=excluded.verse_text, image_id=excluded.image_id, status='suggested'
+       on conflict (week_of, series) do update set reference=excluded.reference, verse_text=excluded.verse_text, image_id=excluded.image_id, status='suggested', post_id=null
        returning *`,
       [week, b.series, b.reference, b.verse_text, imageId],
     );
-    await audit(deps, u, "create", "memory_verse", r.rows[0].id, { reference: b.reference });
+    await audit(deps, u, "create", "memory_verse", r.rows[0].id, { reference: b.reference, series: b.series });
     return r.rows[0];
   });
 
+  /** Checks the website now for every switched-on age group. */
   app.post("/api/verses/import", async (req) => {
-    await requireHq(req, "edit_content");
-    const conf = (await db.query(`select value from settings where key='memory_verse'`)).rows[0]?.value ?? { series: "Bible Study" };
-    const id = await importWeeklyVerse(db, { feedUrl: deps.cfg.website.sundaySchoolFeedUrl, series: conf.series, fetch: deps.fetch });
-    return { imported: !!id, id, series_options: SERIES };
+    const u = await requireHq(req, "edit_content");
+    const settings = await verseSettings();
+    const results = await importThisWeek(db, { pageUrl: deps.cfg.website.sundaySchoolPageUrl, feedUrl: deps.cfg.website.sundaySchoolFeedUrl, settings, fetch: deps.fetch });
+    await db.query(`insert into settings (key, value) values ('memory_verse_checked', $1) on conflict (key) do update set value = excluded.value`, [JSON.stringify({ at: new Date().toISOString() })]);
+    await audit(deps, u, "import", "memory_verse", null, results);
+    return { results };
   });
 
   app.post<{ Params: { id: string } }>("/api/verses/:id/approve", async (req) => {
     const id = uuid.parse(req.params.id);
     const u = await requireHq(req, "approve");
-    const v = await rowOr404(deps, `select * from memory_verses where id = $1`, [id], "Verse");
-    const conf = (await db.query(`select value from settings where key='memory_verse'`)).rows[0]?.value ?? {};
+    const v = await rowOr404(deps, `select status from memory_verses where id = $1`, [id], "Verse");
+    if (!["suggested", "rejected"].includes(v.status)) throw new HttpError(409, "This verse is already scheduled");
     const b = z.object({ publish_at: z.string().datetime({ offset: true }).nullish(), channels: channelList.optional() }).parse(req.body ?? {});
-    const at = b.publish_at ? new Date(b.publish_at) : verseSendTime(v.week_of instanceof Date ? v.week_of.toISOString().slice(0, 10) : String(v.week_of), conf.post_weekday ?? 1, conf.post_time ?? "07:00");
-    const channels = b.channels ?? conf.channels ?? ["whatsapp", "facebook", "instagram", "website"];
-    const post = await db.query(
-      `insert into posts (location_id, title, body, link_url, image_id, channels, status, publish_at, source, source_ref, approved_by, approved_at, created_by, whatsapp_buttons)
-       values (null, $1, $2, $3, $4, $5, 'scheduled', $6, 'memory_verse', $7, $8, now(), $8, $9) returning id`,
-      [`Memory verse: ${v.reference}`, `“${v.verse_text}”\n— ${v.reference}\n\nLearn it with us this week. #MemoryVerse`,
-        v.source_url, v.image_id, channels, at, id, u.id, JSON.stringify([{ id: "AMEN", title: "Amen" }])],
-    );
-    await db.query(`update memory_verses set status='approved', post_id=$2, approved_by=$3 where id=$1`, [id, post.rows[0].id, u.id]);
+    const r = await scheduleVerse(db, id, { userId: u.id, settings: await verseSettings(), publishAt: b.publish_at ? new Date(b.publish_at) : undefined, channels: b.channels });
     await audit(deps, u, "approve", "memory_verse", id);
-    return { ok: true, post_id: post.rows[0].id, publish_at: at };
+    return { ok: true, post_id: r.postId, publish_at: r.publishAt };
+  });
+
+  /** For testing: send this verse straight away (to the group's channels, or the ones chosen). */
+  app.post<{ Params: { id: string } }>("/api/verses/:id/post-now", async (req) => {
+    const id = uuid.parse(req.params.id);
+    const u = await requireHq(req, "approve");
+    const v = await rowOr404(deps, `select post_id, status from memory_verses where id = $1`, [id], "Verse");
+    const b = z.object({ channels: channelList.optional() }).parse(req.body ?? {});
+    if (v.post_id && v.status === "approved") await db.query(`update posts set status = 'cancelled' where id = $1 and status = 'scheduled'`, [v.post_id]);
+    const r = await scheduleVerse(db, id, { userId: u.id, settings: await verseSettings(), publishAt: new Date(), channels: b.channels });
+    const result = await publishPost(deps, r.postId);
+    await db.query(`update memory_verses set status = 'posted' where id = $1 and $2 <> 'failed'`, [id, result]);
+    await audit(deps, u, "post_now", "memory_verse", id, { result });
+    const deliveries = (await db.query(`select channel, status, detail from deliveries where post_id = $1 order by channel`, [r.postId])).rows;
+    return { result, post_id: r.postId, deliveries };
   });
 
   app.post<{ Params: { id: string } }>("/api/verses/:id/reject", async (req) => {
     const id = uuid.parse(req.params.id);
     const u = await requireHq(req, "approve");
-    await db.query(`update memory_verses set status='rejected' where id=$1`, [id]);
+    const v = await rowOr404(deps, `select post_id from memory_verses where id = $1`, [id], "Verse");
+    if (v.post_id) await db.query(`update posts set status = 'cancelled' where id = $1 and status = 'scheduled'`, [v.post_id]);
+    await db.query(`update memory_verses set status='rejected', post_id = null where id=$1`, [id]);
     await audit(deps, u, "reject", "memory_verse", id);
     return { ok: true };
   });

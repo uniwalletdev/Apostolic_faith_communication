@@ -2,10 +2,46 @@
 
 Every account must be **owned by the church** (church Meta Business portfolio, church Google account,
 church Zoom account, church WordPress site), with **two admins each** and two-step sign-in.
-In AFM Connect go to **Connections**, choose *National / shared* or a location, click **Connect**, paste the
-details, **Save**, then **Test**. Secrets are encrypted and never shown again.
+In AFM Connect go to **Connections**, choose *National / shared* or a location and press **Connect**.
+A short guide walks through each one; nobody needs to copy IDs or tokens:
+
+| Platform | What the person connecting does |
+|---|---|
+| Facebook + Instagram | **Continue with Facebook**, tick the church Page, choose it in AFM Connect. Instagram comes with it. |
+| WhatsApp | **Connect WhatsApp**, sign in to Meta, scan a QR code with the WhatsApp Business app (or verify a new number). |
+| Website | Type the address, sign in to WordPress, press **Yes, I approve**. |
+| Telegram | Make a bot with @BotFather, paste its token, add the bot to the channel; AFM Connect finds the channel. |
+| Email | Pick Microsoft 365 or Gmail, enter the address and password. AFM Connect signs in to check. |
+
+Each guide also has **Enter details by hand** (the older method below) for unusual set-ups.
+Secrets are encrypted and never shown again.
 
 Apply for the platform approvals in the first week: they take the longest.
+
+## One-time setup: the church's Meta app (turns on one-click Facebook, Instagram and WhatsApp)
+
+Done once by whoever installs AFM Connect. After this every location connects with one click.
+
+1. Sign in at **developers.facebook.com** with an admin of the church's Meta Business portfolio.
+   **Create app › Other › Business**, and choose the church business portfolio as the owner.
+2. **App settings › Basic:** add the App domain shown at the bottom of the Connections page (your
+   `PUBLIC_BASE_URL` host), a privacy policy URL, and copy the **App ID** and **App secret**.
+3. **Add product › Facebook Login for Business › Settings:** under *Valid OAuth Redirect URIs* paste
+   `https://<PUBLIC_BASE_URL>/api/connect/meta/callback` (also shown on the Connections page).
+4. **Add product › WhatsApp.** Then **WhatsApp › Embedded Signup › Create configuration**, tick
+   WhatsApp Cloud API (and *WhatsApp Business app onboarding* for Coexistence), and copy the **Configuration ID**.
+5. In Railway set `META_APP_ID`, `META_APP_SECRET`, `META_WHATSAPP_CONFIG_ID`, then redeploy.
+6. **App Review:** request Advanced Access for `pages_show_list`, `pages_manage_posts`, `pages_read_engagement`,
+   `business_management`, `instagram_basic`, `instagram_content_publish`, `whatsapp_business_management` and
+   `whatsapp_business_messaging`, and complete **Business verification**. Until approved, only people with a role
+   on the app (admins, developers, testers) can use the one-click buttons, which is enough to connect the
+   church's own accounts.
+
+AFM Connect sets the WhatsApp webhook on the app automatically when a number is connected.
+If that fails (shown on the WhatsApp card), set it by hand: callback `https://<MEDIA_BASE_URL>/webhooks/whatsapp`,
+field **messages**.
+
+## Entering details by hand
 
 ## Website (WordPress): apostolicfaith.org.uk
 

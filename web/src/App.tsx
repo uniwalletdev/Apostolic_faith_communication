@@ -1,9 +1,9 @@
 import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import {
-  BookOpen, CalendarDays, Church, Film, HandHeart, Home, Inbox, LogOut, Megaphone, Plug, Settings, UserCog, Users,
+  BookOpen, CalendarDays, Church, Film, HandHeart, Home, Inbox, LogOut, Megaphone, Menu, Plug, Settings, UserCog, Users, X,
 } from "lucide-react";
-import { createContext, useContext, useState, type ReactNode } from "react";
-import { BrowserRouter, Navigate, NavLink, Route, Routes } from "react-router-dom";
+import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
+import { BrowserRouter, Navigate, NavLink, Route, Routes, useLocation } from "react-router-dom";
 import { api, can, type Lookups, type Me } from "./api";
 import ConnectionsPage from "./pages/Connections";
 import LocationsPage from "./pages/Locations";
@@ -57,7 +57,8 @@ function Shell() {
     <AppCtx.Provider value={{ me: me.data, lookups: lookups.data, location, setLocation }}>
       <div className="flex min-h-screen">
         <Sidebar />
-        <main className="flex-1 min-w-0 p-6 lg:p-8 max-w-[1400px]">
+        <main className="flex-1 min-w-0 px-4 py-5 sm:p-6 lg:p-8 max-w-[1400px]">
+          <MobileBar />
           <Routes>
             <Route path="/" element={<OverviewPage />} />
             <Route path="/schedule" element={<SchedulePage />} />
@@ -83,20 +84,63 @@ function Shell() {
 function NavItem({ to, icon, children }: { to: string; icon: ReactNode; children: ReactNode }) {
   return (
     <NavLink to={to} end={to === "/"}
-      className={({ isActive }) => `flex items-center gap-3 rounded-xl px-3 py-2 text-[15px] ${isActive ? "bg-gold text-plum font-bold" : "text-plum-100 hover:bg-plum-600"}`}>
+      className={({ isActive }) => `flex items-center gap-3 rounded-xl px-3 py-2.5 lg:py-2 text-[15px] ${isActive ? "bg-gold text-plum font-bold" : "text-plum-100 hover:bg-plum-600"}`}>
       {icon}{children}
     </NavLink>
   );
 }
 
+/** Desktop: a fixed side menu. Phones and tablets: hidden, opened from the top bar. */
 function Sidebar() {
+  return (
+    <aside className="hidden lg:flex w-64 shrink-0 bg-plum text-white flex-col gap-1 p-4 sticky top-0 h-screen overflow-y-auto">
+      <MenuContent />
+    </aside>
+  );
+}
+
+/** Top bar with a menu button, shown on screens narrower than a laptop. */
+function MobileBar() {
+  const [open, setOpen] = useState(false);
+  const loc = useLocation();
+  useEffect(() => setOpen(false), [loc.pathname]); // close after choosing a page
+  useEffect(() => {
+    if (!open) return;
+    const k = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
+    window.addEventListener("keydown", k);
+    document.body.style.overflow = "hidden";
+    return () => { window.removeEventListener("keydown", k); document.body.style.overflow = ""; };
+  }, [open]);
+  return (
+    <>
+      <header className="lg:hidden sticky top-0 z-40 -mx-4 sm:-mx-6 -mt-5 sm:-mt-6 mb-4 bg-plum text-white flex items-center justify-between px-4 h-14 shadow-card">
+        <div className="flex items-center gap-2">
+          <div className="w-8 h-8 rounded-full bg-gold flex items-center justify-center"><Church size={16} className="text-plum" /></div>
+          <span className="font-serif font-bold">AFM Connect</span>
+        </div>
+        <button aria-label="Open menu" className="p-2 -mr-2 rounded-lg hover:bg-plum-600" onClick={() => setOpen(true)}><Menu size={24} /></button>
+      </header>
+      {open && (
+        <div className="lg:hidden fixed inset-0 z-50 flex" role="dialog" aria-label="Menu">
+          <div className="absolute inset-0 bg-ink/50" onClick={() => setOpen(false)} />
+          <aside className="relative w-[82%] max-w-xs bg-plum text-white flex flex-col gap-1 p-4 h-full overflow-y-auto shadow-card">
+            <button aria-label="Close menu" className="absolute top-3 right-3 p-2 rounded-lg hover:bg-plum-600" onClick={() => setOpen(false)}><X size={22} /></button>
+            <MenuContent />
+          </aside>
+        </div>
+      )}
+    </>
+  );
+}
+
+function MenuContent() {
   const { me, lookups, location, setLocation } = useApp();
   const mine = me.is_national_admin ? lookups.locations : lookups.locations.filter((l) => me.roles.some((r) => r.location_id === l.id));
   const seesMembers = me.is_national_admin || me.roles.some((r) => r.role !== "media");
   const manages = me.is_national_admin || me.roles.some((r) => r.role === "location_admin");
   const logout = async () => { await api("/auth/logout", { method: "POST" }); window.location.href = "/login"; };
   return (
-    <aside className="w-64 shrink-0 bg-plum text-white flex flex-col gap-1 p-4 sticky top-0 h-screen overflow-y-auto">
+    <>
       <div className="flex items-center gap-3 mb-4 px-1">
         <div className="w-10 h-10 rounded-full bg-gold flex items-center justify-center"><Church size={20} className="text-plum" /></div>
         <div className="font-serif font-bold text-lg leading-tight">AFM Connect<div className="text-xs font-sans font-normal text-plum-100">Apostolic Faith Mission UK</div></div>
@@ -130,7 +174,7 @@ function Sidebar() {
         <div className="text-xs text-plum-100 truncate mb-2">{me.is_national_admin ? "National admin" : roleSummary(me, lookups)}</div>
         <button onClick={logout} className="flex items-center gap-2 text-sm text-plum-100 hover:text-white"><LogOut size={16} />Sign out</button>
       </div>
-    </aside>
+    </>
   );
 }
 

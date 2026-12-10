@@ -46,7 +46,21 @@ export default function SchedulePage() {
       <div className="grid grid-cols-1 xl:grid-cols-[1.5fr_1fr] gap-4">
         <div className="card overflow-x-auto">
           {events.data?.length === 0 ? <Empty>No events yet. Add morning prayer, Bible study or Sunday service to get started.</Empty> : (
-            <table className="w-full">
+            <>
+            <div className="md:hidden flex flex-col divide-y divide-plum-50">
+              {events.data?.map((e) => (
+                <div key={e.id} className={`py-3 flex items-start justify-between gap-3 ${e.status === "paused" ? "opacity-50" : ""}`}>
+                  <div className="min-w-0 flex flex-col gap-1">
+                    <b>{e.title}</b>
+                    <div className="text-sm">{e.repeat_text}</div>
+                    <div className="text-xs text-muted">Next: {fmtDateTime(e.next_at)} · {e.location_id ? locName(lookups, e.location_id) : "National"}</div>
+                    <div className="flex flex-wrap gap-1">{e.channels.map((c) => <span key={c} className="chip text-[10px]">{c}</span>)}</div>
+                  </div>
+                  {can(me, "edit_content", e.location_id) && <button className="btn-outline px-2 py-1 shrink-0" onClick={() => setEditing(e)} aria-label="Edit"><Pencil size={14} /></button>}
+                </div>
+              ))}
+            </div>
+            <table className="w-full hidden md:table">
               <thead><tr><th className="th">From</th><th className="th">Event</th><th className="th">How often</th><th className="th">Next</th><th className="th">Sends to</th><th className="th"></th></tr></thead>
               <tbody>
                 {events.data?.map((e) => (
@@ -61,6 +75,7 @@ export default function SchedulePage() {
                 ))}
               </tbody>
             </table>
+            </>
           )}
         </div>
         <div className="flex flex-col gap-4">
@@ -77,7 +92,7 @@ export default function SchedulePage() {
             <h3 className="font-bold text-lg text-plum mb-2">Next 3 weeks</h3>
             {upcoming.data?.slice(0, 14).map((u, i) => (
               <div key={i} className="flex gap-3 py-1.5 text-sm border-b border-plum-50 last:border-0">
-                <span className="w-36 font-bold text-plum-500">{fmtDateTime(u.start)}</span><span>{u.title}</span>
+                <span className="w-28 sm:w-36 shrink-0 font-bold text-plum-500">{fmtDateTime(u.start)}</span><span>{u.title}</span>
               </div>
             ))}
             {upcoming.data?.length === 0 && <Empty>Nothing coming up.</Empty>}

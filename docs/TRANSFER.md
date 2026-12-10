@@ -8,7 +8,7 @@ without changing any code.
 
 | Piece | How to move it |
 |---|---|
-| Code | Transfer the GitHub repository to the church's GitHub organisation (Settings → Transfer), or push this repository to a church repository. |
+| Code | Transfer the GitHub repository to the church's GitHub organisation (Settings → Transfer), or push `afm-connect/` to a church repository. |
 | Database | `pg_dump` from Railway, `pg_restore` into the new server (below). |
 | Files (sermon videos, clips) | Copy the storage folder or bucket (below). |
 | `ENCRYPTION_KEY` | **Must move with the database**: it unlocks the stored platform tokens. |

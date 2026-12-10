@@ -66,7 +66,7 @@ export default function OverviewPage() {
                 {d.upcoming.length === 0 ? <Empty>No meetings in the next week. <Link className="text-plum-500 font-bold" to="/schedule">Add one</Link></Empty> :
                   d.upcoming.map((u, i) => (
                     <div key={i} className="flex items-center gap-4 py-2 border-b border-plum-50 last:border-0">
-                      <div className="w-36 text-sm font-bold text-plum-500">{fmtDateTime(u.start)}</div>
+                      <div className="w-24 sm:w-36 shrink-0 text-sm font-bold text-plum-500">{fmtDateTime(u.start)}</div>
                       <div className="flex-1"><div className="font-bold">{u.title}</div><div className="text-xs text-muted">{locName(lookups, u.location_id)}</div></div>
                       <div className="hidden md:flex gap-1">{u.channels.map((c) => <span key={c} className="chip">{c}</span>)}</div>
                     </div>
@@ -76,7 +76,7 @@ export default function OverviewPage() {
             <div className="flex flex-col gap-4">
               {d.verse && (
                 <Link to="/memory-verse" className="card flex gap-4 items-center hover:ring-2 hover:ring-gold">
-                  {d.verse.image_id && <img src={`/media/${d.verse.image_id}`} alt="" className="w-28 h-28 rounded-xl" />}
+                  {d.verse.image_id && <img src={`/media/${d.verse.image_id}`} alt="" className="w-20 h-20 sm:w-28 sm:h-28 rounded-xl shrink-0" />}
                   <div><div className="label">Memory verse</div><div className="font-serif font-bold text-plum">{d.verse.reference}</div>
                     <div className="text-sm text-muted line-clamp-3">{d.verse.verse_text}</div><div className="mt-1"><Status value={d.verse.status} /></div></div>
                 </Link>
