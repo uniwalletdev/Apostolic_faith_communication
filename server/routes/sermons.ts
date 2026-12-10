@@ -125,6 +125,7 @@ export function sermonRoutes(app: FastifyInstance, deps: Deps) {
     const b = sermonBody.parse(req.body);
     const u = requireCan(req, "edit_content", b.location_id);
     if (!b.file_id && !b.source_url) throw new HttpError(400, "Upload the sermon video, or give a direct link to it");
+    if (b.source_url && pageLink(b.source_url)) throw new HttpError(400, pageLinkMessage(b.source_url));
     const transcript = b.captions?.trim() ? transcriptFromCaptions(b.captions) : null;
     let duration: number | null = null;
     if (b.file_id) {
@@ -143,6 +144,25 @@ export function sermonRoutes(app: FastifyInstance, deps: Deps) {
     else await enqueue(db, "fetch_source", s.id);
     await audit(deps, u, "create", "sermon", s.id, { title: b.title });
     return (await db.query(`select * from sermons where id = $1`, [s.id])).rows[0];
+  });
+
+  // Puts a video on a sermon that has none yet (e.g. after a link that could not be downloaded).
+  app.post<{ Params: { id: string } }>("/api/sermons/:id/video", async (req) => {
+    const id = uuid.parse(req.params.id);
+    const s = await rowOr404(deps, `select location_id from sermons where id = $1`, [id], "Sermon");
+    const u = requireCan(req, "edit_content", s.location_id);
+    const b = z.object({ file_id: uuid }).parse(req.body);
+    const f = await rowOr404(deps, `select storage_key, status from files where id = $1`, [b.file_id], "Upload");
+    if (f.status !== "ready") throw new HttpError(400, "The video has not finished uploading");
+    let duration: number;
+    try { duration = (await probe(cfg.ffprobePath, await storage.ffmpegInput(f.storage_key))).duration; }
+    catch (e) { throw new HttpError(400, `That file doesn't look like a video we can read (${(e as Error).message.slice(0, 120)})`); }
+    // Stop any download still being retried from the old link.
+    await db.query(`update jobs set status = 'done', last_error = 'replaced by an uploaded video' where ref_id = $1 and kind = 'fetch_source' and status in ('queued','failed')`, [id]);
+    await db.query(`update sermons set source_file_id = $2, source_url = null, duration_seconds = $3, error = null where id = $1`, [id, b.file_id, duration]);
+    await nextStepAfterSource(deps, id);
+    await audit(deps, u, "video", "sermon", id, {});
+    return getSermon(id);
   });
 
   async function getSermon(id: string) {
@@ -276,4 +296,22 @@ export function sermonRoutes(app: FastifyInstance, deps: Deps) {
     await audit(deps, u, "approve", "sermon_clip", id, { publish_at: at });
     return { ...(await getSermon(c.sermon_id)), scheduled_for: at };
   });
+}
+
+/** Links to a video's web page (YouTube, Facebook, Vimeo, Google Drive…), which can't be downloaded as a file. */
+export function pageLink(url: string): string | null {
+  let host: string;
+  try { host = new URL(url).hostname.replace(/^(www|m)\./, ""); } catch { return null; }
+  if (/(^|\.)(youtube\.com|youtu\.be)$/.test(host)) return "YouTube";
+  if (/(^|\.)(facebook\.com|fb\.watch)$/.test(host)) return "Facebook";
+  if (/(^|\.)vimeo\.com$/.test(host)) return "Vimeo";
+  if (/^drive\.google\.com$/.test(host)) return "Google Drive";
+  return null;
+}
+
+export function pageLinkMessage(url: string): string {
+  const site = pageLink(url);
+  return site === "YouTube"
+    ? "That is a YouTube page, not a video file, so it can't be downloaded. Put it in “Full sermon link”, and upload the video: YouTube Studio → Content → ⋮ next to the sermon → Download."
+    : `That is a ${site} page, not a video file. Download the video from ${site} and upload the file instead.`;
 }

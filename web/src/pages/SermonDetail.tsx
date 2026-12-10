@@ -5,14 +5,14 @@ import { Link, useNavigate, useParams } from "react-router-dom";
 import { api, can } from "../api";
 import { useApp } from "../App";
 import { Empty, ErrorNote, Field, fmtDateTime, Modal, Page, Status } from "../ui";
-import { SERMON_STATUS } from "./Sermons";
+import { SERMON_STATUS, uploadVideo } from "./Sermons";
 
 interface Seg { start: number; end: number; text: string }
 interface Clip { id: string; start_seconds: string; end_seconds: string; hook: string; caption: string; reason: string | null; score: number | null; style: "blur" | "crop"; suggested_by: string; status: string; video_file_id: string | null; thumb_id: string | null; error: string | null; post_id: string | null }
 interface Sermon {
   id: string; location_id: string | null; title: string; preacher: string | null; preached_on: string | null; full_sermon_url: string | null;
   status: string; error: string | null; duration_seconds: string | null; transcript: Seg[] | null; transcript_source: string | null;
-  clips: Clip[]; jobs: { kind: string; status: string; last_error: string | null }[]; video_url: string | null;
+  clips: Clip[]; jobs: { kind: string; status: string; last_error: string | null }[]; video_url: string | null; source_url: string | null;
 }
 
 export const clock = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
@@ -39,6 +39,11 @@ export default function SermonDetailPage() {
   const reject = useMutation({ mutationFn: (cid: string) => api(`/api/clips/${cid}/reject`, { body: {} }), onSuccess: refresh });
   const resuggest = useMutation({ mutationFn: () => api(`/api/sermons/${id}/suggest`, { body: {} }), onSuccess: refresh });
   const remove = useMutation({ mutationFn: () => api(`/api/sermons/${id}`, { method: "DELETE" }), onSuccess: () => { qc.invalidateQueries({ queryKey: ["sermons"] }); nav("/sermons"); } });
+  const [videoProgress, setVideoProgress] = useState<number | null>(null);
+  const video = useMutation({
+    mutationFn: async (file: File) => api(`/api/sermons/${id}/video`, { body: { file_id: await uploadVideo(file, setVideoProgress) } }),
+    onSuccess: refresh, onSettled: () => setVideoProgress(null),
+  });
   const captions = useMutation({ mutationFn: async (file: File) => api(`/api/sermons/${id}/captions`, { body: { captions: await file.text() } }), onSuccess: refresh });
 
   if (!s) return <div className="text-muted">Loading…</div>;
@@ -69,7 +74,17 @@ export default function SermonDetailPage() {
 
       <div className="grid grid-cols-1 xl:grid-cols-[1fr_1.35fr] gap-4 items-start">
         <div className="card flex flex-col gap-3 xl:sticky xl:top-4">
-          {s.video_url ? <video ref={player} src={s.video_url} controls preload="metadata" className="w-full rounded-xl bg-ink aspect-video" /> : <Empty>The video is still downloading.</Empty>}
+          {s.video_url ? <video ref={player} src={s.video_url} controls preload="metadata" className="w-full rounded-xl bg-ink aspect-video" />
+            : ["queued", "fetching"].includes(s.status) && s.source_url ? <Empty>The video is downloading…</Empty>
+            : (
+              <div className="rounded-xl bg-plum-50 p-4 text-sm flex flex-col gap-2">
+                <b>No video yet.</b>
+                <span>Upload the sermon video. From YouTube: <a className="underline font-bold text-plum-500" href="https://studio.youtube.com" target="_blank" rel="noreferrer">YouTube Studio</a> → Content → ⋮ next to the sermon → Download.</span>
+                {canEdit && <label className="btn-primary cursor-pointer self-start">{video.isPending ? "Uploading…" : "Upload the video"}<input type="file" accept="video/*" className="hidden" disabled={video.isPending} onChange={(e) => e.target.files?.[0] && video.mutate(e.target.files[0])} /></label>}
+                {videoProgress !== null && <div><div className="h-3 rounded-full bg-white overflow-hidden"><div className="h-full bg-leaf transition-all" style={{ width: `${Math.round(videoProgress * 100)}%` }} /></div><div className="text-xs text-muted mt-1">Uploading… {Math.round(videoProgress * 100)}%. Keep this page open.</div></div>}
+                <ErrorNote error={video.error} />
+              </div>
+            )}
           {s.full_sermon_url && <a href={s.full_sermon_url} target="_blank" rel="noreferrer" className="text-sm text-plum-500 font-bold">Full sermon link: {s.full_sermon_url}</a>}
           <div className="label mt-1">Transcript {s.transcript_source && `(${s.transcript_source === "ai" ? "automatic" : "from captions"})`}</div>
           <div className="max-h-[420px] overflow-y-auto pr-1 text-sm">

@@ -223,4 +223,19 @@ describe("sermon clips end to end (real ffmpeg)", () => {
     const s = (await app.inject({ method: "POST", url: "/api/sermons", headers: { cookie }, payload: { location_id: null, title: "No captions", file_id: up.file_id } })).json();
     expect(s.status).toBe("needs_transcript");
   });
+
+  it("refuses a YouTube page as the video, and takes an upload on an existing sermon", async () => {
+    const yt = await app.inject({ method: "POST", url: "/api/sermons", headers: { cookie }, payload: { location_id: null, title: "The power of one day", source_url: "https://www.youtube.com/watch?v=6U0dq1u44AY" } });
+    expect(yt.statusCode).toBe(400);
+    expect(yt.json().error).toMatch(/YouTube page/);
+    const failed = (await db.query(`insert into sermons (title, source_url, status, error) values ('Old link', 'https://example.org/page', 'failed', 'That link opens a web page') returning id`)).rows[0];
+    await db.query(`insert into jobs (kind, ref_id, status) values ('fetch_source', $1, 'queued')`, [failed.id]);
+    const up = (await app.inject({ method: "POST", url: "/api/uploads", headers: { cookie }, payload: { filename: "c.mp4", content_type: "video/mp4" } })).json();
+    await app.inject({ method: "PUT", url: new URL(up.upload_url).pathname, payload: video, headers: { "content-type": "video/mp4" } });
+    const s = (await app.inject({ method: "POST", url: `/api/sermons/${failed.id}/video`, headers: { cookie }, payload: { file_id: up.file_id } })).json();
+    expect(s.video_url).toBeTruthy();
+    expect(s.status).toBe("needs_transcript");
+    expect(s.error).toBeNull();
+    expect((await db.query(`select count(*)::int n from jobs where ref_id = $1 and status = 'queued'`, [failed.id])).rows[0].n).toBe(0);
+  });
 });

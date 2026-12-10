@@ -59,6 +59,27 @@ export default function SermonsPage() {
   );
 }
 
+/** Uploads a sermon video and returns its file id. */
+export async function uploadVideo(file: File, onProgress: (p: number) => void): Promise<string> {
+  const up = await api<{ file_id: string; upload_url: string; headers: Record<string, string> }>("/api/uploads", { body: { filename: file.name, content_type: file.type || "video/mp4" } });
+  onProgress(0);
+  await uploadWithProgress(up.upload_url, file, up.headers, onProgress);
+  await api(`/api/files/${up.file_id}/complete`, { body: {} });
+  return up.file_id;
+}
+
+/** "YouTube" etc. when a link is a video's web page rather than a downloadable file. */
+export function pageSite(url: string): string | null {
+  try {
+    const h = new URL(url).hostname.replace(/^(www|m)\./, "");
+    if (/(^|\.)(youtube\.com|youtu\.be)$/.test(h)) return "YouTube";
+    if (/(^|\.)(facebook\.com|fb\.watch)$/.test(h)) return "Facebook";
+    if (/(^|\.)vimeo\.com$/.test(h)) return "Vimeo";
+    if (h === "drive.google.com") return "Google Drive";
+  } catch { /* not a full address yet */ }
+  return null;
+}
+
 function uploadWithProgress(url: string, file: File, headers: Record<string, string>, onProgress: (p: number) => void): Promise<void> {
   return new Promise((resolve, reject) => {
     const x = new XMLHttpRequest();
@@ -87,11 +108,9 @@ function NewSermon({ onClose, transcription }: { onClose: () => void; transcript
       let file_id: string | undefined;
       if (f.source === "upload") {
         if (!file) throw new Error("Choose the sermon video file");
-        const up = await api<{ file_id: string; upload_url: string; headers: Record<string, string> }>("/api/uploads", { body: { filename: file.name, content_type: file.type || "video/mp4" } });
-        setProgress(0);
-        await uploadWithProgress(up.upload_url, file, up.headers, setProgress);
-        await api(`/api/files/${up.file_id}/complete`, { body: {} });
-        file_id = up.file_id;
+        file_id = await uploadVideo(file, setProgress);
+      } else if (pageSite(f.source_url)) {
+        throw new Error(`That is a ${pageSite(f.source_url)} page, not a video file. Upload the video file instead.`);
       }
       return api<{ id: string }>("/api/sermons", {
         body: {
@@ -122,6 +141,13 @@ function NewSermon({ onClose, transcription }: { onClose: () => void; transcript
           {f.source === "upload"
             ? <input type="file" accept="video/*" className="input" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
             : <input className="input" type="url" value={f.source_url} onChange={(e) => set("source_url", e.target.value)} placeholder="https://… (a link that downloads the .mp4 file)" />}
+          {f.source === "link" && pageSite(f.source_url) && (
+            <div className="mt-2 rounded-xl bg-gold-soft text-gold-dark text-sm p-3">
+              <b>That is a {pageSite(f.source_url)} page, not a video file</b>, so AFM Connect can't download it.
+              {pageSite(f.source_url) === "YouTube" && <> Download the video from <a className="underline font-bold" href="https://studio.youtube.com" target="_blank" rel="noreferrer">YouTube Studio</a> (Content → ⋮ next to the sermon → Download) and upload it here.</>}
+              <div className="mt-2"><button type="button" className="btn-outline px-3 py-1.5" onClick={() => setF((x) => ({ ...x, full_sermon_url: x.full_sermon_url || x.source_url, source_url: "", source: "upload" }))}>Use it as the full sermon link and upload the file instead</button></div>
+            </div>
+          )}
           <p className="text-xs text-muted mt-1">The recording from the streaming computer, or YouTube Studio → Content → ⋮ → Download. Large files are fine.</p>
         </div>
         <div className="md:col-span-2">
