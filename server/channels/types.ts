@@ -51,7 +51,11 @@ export interface PublishResult {
   recipients?: number;
 }
 
-export interface FieldSpec { key: string; label: string; help?: string; placeholder?: string }
+export interface FieldSpec {
+  key: string; label: string; help?: string; placeholder?: string;
+  /** Where to find the value: opens the page that shows it. "{site}" is replaced with the website address entered. */
+  link?: { href: string; text: string };
+}
 
 /** A channel plug-in. Adding a channel means writing one of these and registering it. */
 export interface ChannelPlugin {

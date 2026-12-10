@@ -22,7 +22,7 @@ export interface Me {
   roles: { location_id: string; role: "location_admin" | "pastor" | "media" }[];
 }
 export interface Location { id: string; code: string; name: string; kind: "hq" | "church" | "group" | "european_group"; country: string; meeting_note: string | null; active: boolean }
-export interface FieldSpec { key: string; label: string; help?: string; placeholder?: string }
+export interface FieldSpec { key: string; label: string; help?: string; placeholder?: string; link?: { href: string; text: string } }
 export interface ChannelInfo { key: string; label: string; howToConnect: string; configFields: FieldSpec[]; secretFields: FieldSpec[]; assisted: boolean }
 export interface Lookups {
   locations: Location[];

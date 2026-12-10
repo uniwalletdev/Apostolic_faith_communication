@@ -53,14 +53,14 @@ export const whatsapp: ChannelPlugin = {
   howToConnect:
     "In Meta Business Manager, connect the church number to the WhatsApp Cloud API (choose Coexistence to keep using the WhatsApp Business app). Copy the Phone number ID, a permanent System User token and the App secret here. Set the webhook URL shown below in the Meta app.",
   configFields: [
-    { key: "phone_number_id", label: "Phone number ID", placeholder: "e.g. 123456789012345" },
-    { key: "display_number", label: "WhatsApp number (shown to members)", placeholder: "e.g. 447868630451" },
-    { key: "api_version", label: "Graph API version", placeholder: "v21.0" },
+    { key: "phone_number_id", label: "Phone number ID", placeholder: "e.g. 123456789012345", help: "In the Meta app: WhatsApp › API Setup, under the church number.", link: { href: "https://developers.facebook.com/apps/", text: "Open your Meta apps" } },
+    { key: "display_number", label: "WhatsApp number (shown to members)", placeholder: "e.g. 447868630451", help: "The church number as listed in WhatsApp Manager, digits only.", link: { href: "https://business.facebook.com/wa/manage/phone-numbers/", text: "Open WhatsApp Manager" } },
+    { key: "api_version", label: "Graph API version", placeholder: "v21.0", help: "Leave as v21.0 unless told otherwise.", link: { href: "https://developers.facebook.com/docs/graph-api/changelog", text: "See current versions" } },
   ],
   secretFields: [
-    { key: "access_token", label: "System User access token" },
-    { key: "app_secret", label: "App secret (checks webhook signatures)" },
-    { key: "verify_token", label: "Webhook verify token (any phrase you choose)" },
+    { key: "access_token", label: "System User access token", help: "Business settings › Users › System users › Generate new token (choose the church app; permissions whatsapp_business_messaging and whatsapp_business_management; never expires).", link: { href: "https://business.facebook.com/settings/system-users", text: "Open System users" } },
+    { key: "app_secret", label: "App secret (checks webhook signatures)", help: "In the Meta app: App settings › Basic › App secret › Show.", link: { href: "https://developers.facebook.com/apps/", text: "Open your Meta apps" } },
+    { key: "verify_token", label: "Webhook verify token (any phrase you choose)", help: "Make up a phrase and enter the same one in the Meta app: WhatsApp › Configuration › Webhook." },
   ],
 
   async publish(ctx, { post, imageUrl, video }) {

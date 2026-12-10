@@ -7,8 +7,8 @@ export const telegram: ChannelPlugin = {
   label: "Telegram",
   howToConnect:
     "In Telegram, message @BotFather, create a bot and copy its token. Create a channel, add the bot as an administrator, and enter the channel's @name here.",
-  configFields: [{ key: "chat_id", label: "Channel (e.g. @afmuk)" }],
-  secretFields: [{ key: "bot_token", label: "Bot token" }],
+  configFields: [{ key: "chat_id", label: "Channel (e.g. @afmuk)", help: "The channel's public link name. Add your bot to the channel as an administrator first.", link: { href: "https://telegram.org/faq_channels", text: "How to create a channel" } }],
+  secretFields: [{ key: "bot_token", label: "Bot token", help: "Message @BotFather, send /newbot, and copy the token it gives you.", link: { href: "https://t.me/BotFather", text: "Open @BotFather" } }],
 
   async publish(ctx, { post, imageUrl, video }) {
     const token = ctx.connection.secrets.bot_token;
@@ -36,13 +36,13 @@ export const email: ChannelPlugin = {
   howToConnect:
     "Use a church mailbox (e.g. a Microsoft 365 shared mailbox with SMTP sending allowed) or any email provider. Send to a distribution group so members can be added and removed in one place.",
   configFields: [
-    { key: "host", label: "SMTP server", placeholder: "smtp.office365.com" },
+    { key: "host", label: "SMTP server", placeholder: "smtp.office365.com", help: "Microsoft 365: smtp.office365.com. Gmail: smtp.gmail.com.", link: { href: "https://support.microsoft.com/office/pop-imap-and-smtp-settings-for-outlook-com-d088b986-291d-42b8-9564-9c414e2aa040", text: "Microsoft SMTP settings" } },
     { key: "port", label: "Port", placeholder: "587" },
     { key: "username", label: "Username" },
     { key: "from", label: "From address", placeholder: "news@apostolicfaith.org.uk" },
     { key: "to", label: "Send to (comma separated)", placeholder: "members-bexley@apostolicfaith.org.uk" },
   ],
-  secretFields: [{ key: "password", label: "Password" }],
+  secretFields: [{ key: "password", label: "Password", help: "The mailbox password. Gmail needs an app password; Microsoft 365 needs Authenticated SMTP switched on for the mailbox.", link: { href: "https://admin.microsoft.com/#/users", text: "Microsoft 365 admin: Users" } }],
 
   async publish(ctx, { post, imageUrl, video }) {
     const c = ctx.connection.config;

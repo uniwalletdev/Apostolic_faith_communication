@@ -12,10 +12,10 @@ export const facebook: ChannelPlugin = {
   howToConnect:
     "In the church's Meta app, generate a long-lived Page access token for the church Facebook Page (permissions: pages_manage_posts, pages_read_engagement). Paste the Page ID and token here.",
   configFields: [
-    { key: "page_id", label: "Facebook Page ID" },
-    { key: "api_version", label: "Graph API version", placeholder: "v21.0" },
+    { key: "page_id", label: "Facebook Page ID", help: "Business settings › Accounts › Pages: choose the Page; the ID is under its name.", link: { href: "https://business.facebook.com/settings/pages", text: "Open Pages in Business settings" } },
+    { key: "api_version", label: "Graph API version", placeholder: "v21.0", help: "Leave as v21.0 unless told otherwise.", link: { href: "https://developers.facebook.com/docs/graph-api/changelog", text: "See current versions" } },
   ],
-  secretFields: [{ key: "page_token", label: "Page access token" }],
+  secretFields: [{ key: "page_token", label: "Page access token", help: "In Graph API Explorer pick the church app, then User or Page › the church Page, and Generate Access Token. Extend it to long-lived in the Access Token Debugger.", link: { href: "https://developers.facebook.com/tools/explorer/", text: "Open Graph API Explorer" } }],
 
   async publish(ctx, { post, imageUrl, video }) {
     const { page_id, api_version } = ctx.connection.config;
@@ -57,10 +57,10 @@ export const instagram: ChannelPlugin = {
   howToConnect:
     "Switch the Instagram account to a Business account and link it to the church Facebook Page. In the Meta app, use a token with instagram_basic and instagram_content_publish. Paste the Instagram account ID and token here.",
   configFields: [
-    { key: "ig_user_id", label: "Instagram business account ID" },
-    { key: "api_version", label: "Graph API version", placeholder: "v21.0" },
+    { key: "ig_user_id", label: "Instagram business account ID", help: "In Graph API Explorer run: me/accounts?fields=name,instagram_business_account and copy the id next to the church Page.", link: { href: "https://developers.facebook.com/tools/explorer/?method=GET&path=me%2Faccounts%3Ffields%3Dname%2Cinstagram_business_account", text: "Look it up in Graph API Explorer" } },
+    { key: "api_version", label: "Graph API version", placeholder: "v21.0", help: "Leave as v21.0 unless told otherwise.", link: { href: "https://developers.facebook.com/docs/graph-api/changelog", text: "See current versions" } },
   ],
-  secretFields: [{ key: "access_token", label: "Access token" }],
+  secretFields: [{ key: "access_token", label: "Access token", help: "The church Page's access token, with instagram_basic and instagram_content_publish.", link: { href: "https://developers.facebook.com/tools/explorer/", text: "Open Graph API Explorer" } }],
 
   async publish(ctx, { post, imageUrl, video }) {
     if (!imageUrl && !video) return { status: "manual", detail: "Instagram posts need an image or video. Add one, or post this by hand." };

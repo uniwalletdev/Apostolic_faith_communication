@@ -33,10 +33,10 @@ export const website: ChannelPlugin = {
     "In WordPress, create a user called “AFM Connect” with the Editor role. On that user's profile, add an Application Password. Enter the site address, the username and the application password here. Optionally choose the category posts should go into (e.g. News & Updates).",
   configFields: [
     { key: "site_url", label: "Website address", placeholder: "https://apostolicfaith.org.uk" },
-    { key: "username", label: "WordPress username", placeholder: "afm-connect" },
-    { key: "category_id", label: "Category ID (optional)", placeholder: "e.g. 12" },
+    { key: "username", label: "WordPress username", placeholder: "afm-connect", help: "Users › All Users in WordPress.", link: { href: "{site}/wp-admin/users.php", text: "Open WordPress users" } },
+    { key: "category_id", label: "Category ID (optional)", placeholder: "e.g. 12", help: "Posts › Categories: hover a category and the ID is the tag_ID number in the link.", link: { href: "{site}/wp-admin/edit-tags.php?taxonomy=category", text: "Open WordPress categories" } },
   ],
-  secretFields: [{ key: "app_password", label: "Application password" }],
+  secretFields: [{ key: "app_password", label: "Application password", help: "Sign in to WordPress as that user: Profile › Application Passwords › Add New.", link: { href: "{site}/wp-admin/profile.php#application-passwords-section", text: "Open your WordPress profile" } }],
 
   async publish(ctx, { post, image, imageUrl, video }) {
     const conn = ctx.connection;
