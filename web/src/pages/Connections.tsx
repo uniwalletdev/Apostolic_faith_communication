@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CheckCircle2, ExternalLink, Facebook, Globe, Instagram, KeyRound, LoaderCircle, Mail, MessageCircle, Music2, Send, Settings2, Trash2, Twitter, Youtube } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { useSearchParams } from "react-router-dom";
-import { api, type ChannelInfo } from "../api";
+import { api, type ChannelInfo, type FieldSpec } from "../api";
 import { useApp, useEditableLocations } from "../App";
 import { copy, ErrorNote, Field, fmtDateTime, Modal, Page, Status } from "../ui";
 
@@ -337,9 +337,9 @@ function TelegramWizard({ scope, onClose, onDone }: { scope: string | null; onCl
 // ---------------------------------------------------------------- Email
 
 const MAIL = {
-  microsoft: { name: "Microsoft 365 / Outlook", host: "smtp.office365.com", port: "587", help: <>Use the church email address and its password. If it says “authentication unsuccessful”, ask the Microsoft 365 admin to switch on <b>Authenticated SMTP</b> for this mailbox (Microsoft 365 admin › Users › Mail › Manage email apps).</> },
+  microsoft: { name: "Microsoft 365 / Outlook", host: "smtp.office365.com", port: "587", help: <>Use the church email address and its password. If it says “authentication unsuccessful”, ask the Microsoft 365 admin to switch on <b>Authenticated SMTP</b> for this mailbox (<a className="underline" href="https://admin.microsoft.com/#/users" target="_blank" rel="noreferrer">Microsoft 365 admin › Users</a> › choose the mailbox › Mail › Manage email apps).</> },
   google: { name: "Gmail / Google Workspace", host: "smtp.gmail.com", port: "587", help: <>Google needs an <b>app password</b>, not the normal one: <a className="underline" href="https://myaccount.google.com/apppasswords" target="_blank" rel="noreferrer">create one here</a> (2-step verification must be on).</> },
-  other: { name: "Other email provider", host: "", port: "587", help: <>Your email provider's “SMTP” settings are on their help pages.</> },
+  other: { name: "Other email provider", host: "", port: "587", help: <>Your email provider's “SMTP” settings are on their help pages, e.g. <a className="underline" href="https://support.microsoft.com/office/pop-imap-and-smtp-settings-for-outlook-com-d088b986-291d-42b8-9564-9c414e2aa040" target="_blank" rel="noreferrer">Outlook.com</a>.</> },
 } as const;
 
 function EmailWizard({ scope, onClose, onDone }: { scope: string | null; onClose: () => void; onDone: (t: string) => void }) {
@@ -375,13 +375,30 @@ function MetaSetupNote({ o }: { o: Options }) {
     <details className="card text-sm">
       <summary className="font-bold cursor-pointer flex items-center gap-2"><Settings2 size={16} className="text-plum-500" />For whoever installed AFM Connect: turn on one-click Facebook, Instagram and WhatsApp</summary>
       <ol className="list-decimal pl-5 mt-3 flex flex-col gap-1.5 text-muted">
-        <li>At developers.facebook.com create one app of type <b>Business</b>, owned by the church's Meta Business account.</li>
+        <li>At <a className="underline text-plum-500" href="https://developers.facebook.com/apps/creation/" target="_blank" rel="noreferrer">developers.facebook.com</a> create one app of type <b>Business</b>, owned by the church's Meta Business account (<a className="underline text-plum-500" href="https://business.facebook.com/settings/info" target="_blank" rel="noreferrer">Business settings</a>).</li>
         <li>Add <b>Facebook Login for Business</b>. Under Valid OAuth redirect URIs paste <code className="break-all">{o.setup.facebookRedirect}</code> <button className="text-plum-500 underline" onClick={() => copy(o.setup.facebookRedirect)}>copy</button>. Under App domains add <code>{o.setup.appDomain}</code>.</li>
         <li>Add <b>WhatsApp</b>, then create an Embedded Signup configuration (WhatsApp › Embedded Signup) and copy its Configuration ID.</li>
-        <li>In Railway set <code>META_APP_ID</code>, <code>META_APP_SECRET</code> and <code>META_WHATSAPP_CONFIG_ID</code>, then redeploy.</li>
+        <li>The App ID and App secret are in the app under <b>App settings › Basic</b> (<a className="underline text-plum-500" href="https://developers.facebook.com/apps/" target="_blank" rel="noreferrer">open your apps</a>).</li>
+        <li>In <a className="underline text-plum-500" href="https://railway.com/dashboard" target="_blank" rel="noreferrer">Railway</a> (app service › Variables) set <code>META_APP_ID</code>, <code>META_APP_SECRET</code> and <code>META_WHATSAPP_CONFIG_ID</code>, then redeploy.</li>
       </ol>
       <p className="mt-2 text-muted">Full steps, including App Review, are in docs/CONNECTIONS.md. This is done once; after that every location connects with one click.</p>
     </details>
+  );
+}
+
+/** The field's help text and a link to the page where that value is shown. */
+function WhereToFind({ f, site }: { f: FieldSpec; site?: string }) {
+  const base = (site || "").trim().replace(/\/+$/, "");
+  const needsSite = f.link?.href.includes("{site}");
+  const href = f.link && (needsSite ? (base ? (/^https?:\/\//.test(base) ? base : `https://${base}`) + f.link.href.replace("{site}", "") : null) : f.link.href);
+  if (!f.help && !f.link) return null;
+  return (
+    <span className="block">
+      {f.help}
+      {f.link && (href
+        ? <a className="ml-1 inline-flex items-center gap-1 font-bold text-plum-500 underline" href={href} target="_blank" rel="noreferrer"><ExternalLink size={11} />{f.link.text}</a>
+        : <span className="ml-1 italic">(enter the website address above to get a link)</span>)}
+    </span>
   );
 }
 
@@ -401,10 +418,13 @@ function ManualForm({ channel, scope, existing, onClose, onSaved }: { channel: C
             <div className="text-xs mt-1">Subscribe the webhook to <b>messages</b>. Use the same verify token you enter below.</div></div>
         )}
         {channel.configFields.map((f) => (
-          <Field key={f.key} label={f.label} hint={f.help}><input className="input" value={config[f.key] ?? ""} placeholder={f.placeholder} onChange={(e) => setConfig({ ...config, [f.key]: e.target.value })} /></Field>
+          <Field key={f.key} label={f.label} hint={<WhereToFind f={f} site={config.site_url} />}><input className="input" value={config[f.key] ?? ""} placeholder={f.placeholder} onChange={(e) => setConfig({ ...config, [f.key]: e.target.value })} /></Field>
         ))}
         {channel.secretFields.map((f) => (
-          <Field key={f.key} label={f.label} hint={existing?.secrets[f.key] ? <span className="flex items-center gap-1"><KeyRound size={11} />Saved ({existing.secrets[f.key]}). Leave blank to keep it.</span> : undefined}>
+          <Field key={f.key} label={f.label} hint={<>
+            {existing?.secrets[f.key] && <span className="flex items-center gap-1"><KeyRound size={11} />Saved ({existing.secrets[f.key]}). Leave blank to keep it.</span>}
+            <WhereToFind f={f} site={config.site_url} />
+          </>}>
             <input className="input font-mono" type="password" autoComplete="off" value={secrets[f.key] ?? ""} onChange={(e) => setSecrets({ ...secrets, [f.key]: e.target.value })} />
           </Field>
         ))}
