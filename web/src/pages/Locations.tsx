@@ -5,6 +5,8 @@ import { api, can } from "../api";
 import { useApp } from "../App";
 import { copy, ErrorNote, Field, KIND_LABEL, Modal, Page } from "../ui";
 
+const GROUP_TITLE: Record<string, string> = { hq: "Headquarters", church: "Churches", group: "UK groups", european_group: "European groups" };
+
 interface Loc { id: string; code: string; name: string; kind: string; address: string | null; email: string | null; phone: string | null; country: string; meeting_note: string | null; timezone: string; active: boolean; member_count: number; modules: string[] }
 
 export default function LocationsPage() {
@@ -24,7 +26,7 @@ export default function LocationsPage() {
         if (!rows.length) return null;
         return (
           <div key={g}>
-            <h2 className="text-lg font-bold text-plum mb-2">{KIND_LABEL[g]}{g !== "hq" && "s"} <span className="chip ml-1">{rows.length}</span></h2>
+            <h2 className="text-lg font-bold text-plum mb-2">{GROUP_TITLE[g] ?? KIND_LABEL[g]} <span className="chip ml-1">{rows.length}</span></h2>
             <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
               {rows.map((l) => (
                 <div key={l.id} className={`card flex flex-col gap-2 ${g === "hq" ? "bg-plum text-white" : ""} ${!l.active ? "opacity-60" : ""}`}>

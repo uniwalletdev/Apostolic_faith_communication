@@ -9,19 +9,20 @@ interface Dash {
   members: { total: number; active: number; newThisWeek: number };
   pendingApprovals: number; manualTasks: number; failedDeliveries: number; newPrayerRequests: number;
   upcoming: { event_id: string; title: string; location_id: string | null; start: string; channels: string[] }[];
+  versesToApprove?: number;
   verse: { id: string; reference: string; verse_text: string; status: string; image_id: string | null } | null;
   recent: { id: string; title: string; status: string; publish_at: string | null; channels: string[]; source: string }[];
 }
 
 function Stat({ n, label, sub, icon, color }: { n: number | string; label: string; sub?: string; icon: React.ReactNode; color: string }) {
   return (
-    <div className="card flex items-start justify-between">
-      <div>
-        <div className="font-serif text-4xl font-bold text-plum-500 leading-none">{n}</div>
-        <div className="font-bold mt-2">{label}</div>
-        {sub && <div className="text-sm text-leaf mt-1">{sub}</div>}
+    <div className="card flex items-start justify-between gap-2 p-4 sm:p-5">
+      <div className="min-w-0">
+        <div className="font-serif text-3xl sm:text-4xl font-bold text-plum-500 leading-none">{n}</div>
+        <div className="font-bold mt-2 text-sm sm:text-base leading-snug">{label}</div>
+        {sub && <div className="text-xs sm:text-sm text-leaf mt-1">{sub}</div>}
       </div>
-      <div className={`w-11 h-11 rounded-full flex items-center justify-center text-white ${color}`}>{icon}</div>
+      <div className={`w-9 h-9 sm:w-11 sm:h-11 rounded-full flex items-center justify-center text-white shrink-0 ${color}`}>{icon}</div>
     </div>
   );
 }
@@ -36,14 +37,14 @@ export default function OverviewPage() {
     d.manualTasks && { to: "/outbox", n: d.manualTasks, text: "posts for a volunteer to put up by hand", icon: <Inbox size={18} /> },
     d.failedDeliveries && { to: "/outbox", n: d.failedDeliveries, text: "deliveries failed — check the Outbox", icon: <AlertTriangle size={18} /> },
     d.newPrayerRequests && { to: "/prayer", n: d.newPrayerRequests, text: "new prayer requests", icon: <HandHeart size={18} /> },
-    d.verse?.status === "suggested" && { to: "/memory-verse", n: 1, text: `memory verse ready to approve (${d.verse.reference})`, icon: <BookOpen size={18} /> },
+    (d.versesToApprove ?? 0) > 0 && { to: "/memory-verse", n: d.versesToApprove, text: d.versesToApprove === 1 ? "memory verse ready to approve" : "memory verses ready to approve (one per age group)", icon: <BookOpen size={18} /> },
   ].filter(Boolean) as { to: string; n: number; text: string; icon: React.ReactNode }[] : [];
 
   return (
     <Page title={`${hello}, ${(me.name ?? me.email).split(/[ .@]/)[0]}`} subtitle={`${locName(lookups, location)} · reminders and posts go out on time by themselves`}>
       {d && (
         <>
-          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+          <div className="grid grid-cols-2 xl:grid-cols-4 gap-3 sm:gap-4">
             <Stat n={d.members.active} label="On daily WhatsApp" sub="tapped in the last 24 hours" icon={<MessageCircle size={20} />} color="bg-leaf" />
             <Stat n={d.members.total} label="Members who joined" sub={`+${d.members.newThisWeek} this week`} icon={<UserPlus size={20} />} color="bg-plum-500" />
             <Stat n={d.upcoming.length} label="Meetings in the next 7 days" icon={<CalendarDays size={20} />} color="bg-[#0B8A8F]" />
