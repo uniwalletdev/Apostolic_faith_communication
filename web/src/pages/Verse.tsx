@@ -3,7 +3,7 @@ import { BookOpen, Check, Download, RefreshCw, Send, X } from "lucide-react";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../api";
-import { Empty, ErrorNote, Field, fmtDate, fmtDateTime, Page, Status } from "../ui";
+import { Empty, ErrorNote, Field, fmtDate, fmtDateTime, Page, Status, channelName } from "../ui";
 import { describeDays } from "../days";
 
 interface Verse { id: string; week_of: string; series: string; reference: string; verse_text: string; lesson_title: string | null; source_url: string | null; status: string; image_id: string | null; publish_at?: string | null; send_times?: string[] }
@@ -11,7 +11,6 @@ interface Group { key: string; name: string; ages: string; enabled: boolean; the
 interface ThisWeek { week: string; check_every_hours: number; last_checked: string | null; groups: Group[]; other: Verse[] }
 interface ImportResult { group: string; status: string; reference?: string; detail?: string }
 
-const CHANNEL_NAME: Record<string, string> = { whatsapp: "WhatsApp", facebook: "Facebook", instagram: "Instagram", website: "Website", telegram: "Telegram", email: "Email", youtube: "YouTube", tiktok: "TikTok", x: "X" };
 const THEME_BG: Record<string, string> = { adults: "bg-plum", youth: "bg-[#0B8A8F]", juniors: "bg-[#2D7FE0]", children: "bg-gold" };
 const RESULT_TEXT: Record<string, string> = {
   imported: "new verse, waiting for approval", scheduled: "new verse, scheduled automatically", already_have: "already have this week's verse",
@@ -75,10 +74,10 @@ export default function VersePage() {
                     {g.verse.status === "suggested" && <span>{g.auto_approve ? "sends without approval" : "waiting for approval"}</span>}
                     {g.verse.source_url && <a className="text-plum-500 font-bold" href={g.verse.source_url} target="_blank" rel="noreferrer">{g.verse.lesson_title ?? "lesson"}</a>}
                   </div>
-                  <div className="text-xs text-muted">{describeDays(g.post_days ?? [g.post_weekday])} at {g.post_time} · to {g.channels.map((c) => CHANNEL_NAME[c] ?? c).join(", ")} · <Link className="text-plum-500 font-bold" to="/settings">change</Link></div>
+                  <div className="text-xs text-muted">{describeDays(g.post_days ?? [g.post_weekday])} at {g.post_time} · to {g.channels.map(channelName).join(", ")} · <Link className="text-plum-500 font-bold" to="/settings">change</Link></div>
                   <div className="flex flex-wrap gap-2 mt-auto">
                     {["suggested", "rejected"].includes(g.verse.status) && <button className="btn-green px-3 py-1" onClick={() => approve.mutate(g.verse!.id)}><Check size={14} />Approve</button>}
-                    <button className="btn-outline px-3 py-1" title="Send it now to this group's channels (for testing)" onClick={() => confirm(`Send the ${g.name} verse now to ${g.channels.join(", ")}?`) && postNow.mutate(g.verse!.id)} disabled={postNow.isPending}><Send size={14} />Post now</button>
+                    <button className="btn-outline px-3 py-1" title="Send it now to this group's channels (for testing)" onClick={() => confirm(`Send the ${g.name} verse now to ${g.channels.map(channelName).join(", ")}?`) && postNow.mutate(g.verse!.id)} disabled={postNow.isPending}><Send size={14} />Post now</button>
                     {g.verse.status !== "rejected" && g.verse.status !== "posted" && <button className="btn-danger px-3 py-1" onClick={() => reject.mutate(g.verse!.id)}><X size={14} /></button>}
                     {g.verse.image_id && <a className="btn-outline px-3 py-1" href={`/media/${g.verse.image_id}`} download={`memory-verse-${g.key}-${g.verse.week_of}.png`}><Download size={14} /></a>}
                   </div>

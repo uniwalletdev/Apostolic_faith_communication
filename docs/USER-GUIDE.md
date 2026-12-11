@@ -117,10 +117,10 @@ Admins and pastors see their location's members. **Never download or share this 
 which UK law treats as sensitive. To add someone who agreed in person, use **Add member** and tick the consent box.
 If someone asks to be removed completely, click the bin icon: everything about them is erased.
 
-## Locations & modules (admins)
+## Locations (admins)
 
-Each location card shows its switched-on features. Click **Modules** to switch features on as a location gets ready
-(e.g. a new group may start with just the phone calendar and WhatsApp).
+Each row shows how many features a location has switched on. Click **Features** to switch them on as a location gets
+ready (e.g. a new group may start with just the phone calendar and WhatsApp). Use **Find a location** to filter the list.
 
 ## Connections (admins)
 
