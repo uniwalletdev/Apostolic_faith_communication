@@ -1,7 +1,8 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import { createClerkClient, verifyToken } from "@clerk/backend";
 import { createRemoteJWKSet, jwtVerify, SignJWT } from "jose";
-import type { Deps } from "./services/publish.js";
+import type { ClerkCheck, Deps } from "./services/publish.js";
 
 // Staff sign in with their church Microsoft 365 account (Microsoft Entra ID).
 // Access is then decided by the roles given in the back office.
@@ -92,7 +93,32 @@ export function registerAuth(app: FastifyInstance, deps: Deps) {
     } catch { /* expired or invalid: treated as signed out */ }
   });
 
-  app.get("/auth/config", async () => ({ mode: cfg.authMode, domain: cfg.entra.allowedDomain }));
+  const clerkOn = !!(cfg.clerk.publishableKey && cfg.clerk.secretKey);
+  app.get("/auth/config", async () => ({ mode: cfg.authMode, domain: cfg.entra.allowedDomain, clerk: clerkOn ? cfg.clerk.publishableKey : null }));
+
+  // ---- Clerk: a second way in, alongside the main sign-in ----
+  // Clerk proves who someone is (with a verified email); AFM Connect still decides
+  // what they can do, so only people a national admin has added can get in.
+  if (clerkOn) {
+    const check = deps.clerk ?? clerkChecker(cfg.clerk.secretKey);
+    const tries = new Map<string, { count: number; until: number }>();
+    app.post<{ Body: { token?: string } }>("/auth/clerk", async (req, reply) => {
+      const now = Date.now(), t = tries.get(req.ip);
+      if (t && t.count >= 20 && t.until > now) throw new HttpError(429, "Too many attempts. Try again in 15 minutes.");
+      tries.set(req.ip, { count: (t && t.until > now ? t.count : 0) + 1, until: now + 15 * 60_000 });
+      const token = String(req.body?.token ?? "");
+      if (!token) throw new HttpError(400, "Missing sign-in token");
+      let who: Awaited<ReturnType<ClerkCheck>>;
+      try { who = await check(token); } catch { throw new HttpError(401, "Clerk sign-in could not be checked. Please sign in again."); }
+      if (!who.email || !who.verified) throw new HttpError(403, "Please verify your email address with Clerk first.");
+      const u = (await deps.db.query(`select id from users where lower(email) = lower($1) and active`, [who.email])).rows[0];
+      if (!u) throw new HttpError(403, `${who.email} has not been given access yet. Ask a national admin to add you under Staff & roles.`);
+      if (who.name) await deps.db.query(`update users set name = coalesce(name, $2) where id = $1`, [u.id, who.name]);
+      tries.delete(req.ip);
+      await startSession(deps, reply, u.id);
+      return { ok: true };
+    });
+  }
 
   app.post("/auth/logout", async (_req, reply) => {
     reply.clearCookie(SESSION_COOKIE, { path: "/" });
@@ -191,4 +217,16 @@ export function registerAuth(app: FastifyInstance, deps: Deps) {
     await startSession(deps, reply, u.id);
     return reply.redirect("/");
   });
+}
+
+/** Verifies a Clerk session token, then looks up the user's primary email and whether it is verified. */
+function clerkChecker(secretKey: string): ClerkCheck {
+  const client = createClerkClient({ secretKey });
+  return async (token) => {
+    const { sub } = await verifyToken(token, { secretKey });
+    const user = await client.users.getUser(sub);
+    const primary = user.emailAddresses.find((e) => e.id === user.primaryEmailAddressId) ?? user.emailAddresses[0];
+    const name = [user.firstName, user.lastName].filter(Boolean).join(" ") || null;
+    return { email: primary?.emailAddress?.toLowerCase() ?? "", verified: primary?.verification?.status === "verified", name };
+  };
 }

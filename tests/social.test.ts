@@ -157,6 +157,28 @@ describe("connecting YouTube, TikTok and X", () => {
     expect(await conn("x")).toMatchObject({ label: "@afmuk", secrets: { refresh_token: "X-REFRESH-NEW" } });
   });
 
+  it("lets a national admin paste app keys on the page, kept encrypted and out of the browser", async () => {
+    const bad = await app.inject({ method: "PUT", url: "/api/connect/apps/tiktok", headers: { cookie }, payload: { client_id: "page-tk" } });
+    expect(bad.statusCode).toBe(400); // a new app needs its secret
+    const put = await app.inject({ method: "PUT", url: "/api/connect/apps/tiktok", headers: { cookie }, payload: { client_id: "page-tk", client_secret: "PAGE-SECRET" } });
+    expect(put.statusCode).toBe(200);
+    const apps = await app.inject({ url: "/api/connect/apps", headers: { cookie } });
+    expect(apps.json().tiktok).toEqual({ client_id: "page-tk", has_secret: true, source: "page", ready: true });
+    expect(apps.json().youtube).toMatchObject({ source: "railway" });
+    expect(apps.body).not.toContain("PAGE-SECRET");
+    const stored = (await db.query(`select value::text as v from settings where key = 'social_apps'`)).rows[0].v;
+    expect(stored).not.toContain("PAGE-SECRET");
+    // Changing only the ID of the same app keeps the saved secret; sign-in uses the page keys.
+    calls.length = 0;
+    const { url } = await signIn("tiktok");
+    expect(url.searchParams.get("client_key")).toBe("page-tk");
+    const tok = new URLSearchParams(String(calls.find((k) => k.url.includes("/oauth/token/"))!.body));
+    expect(tok.get("client_secret")).toBe("PAGE-SECRET");
+    // Removing them falls back to the Railway variables.
+    await app.inject({ method: "DELETE", url: "/api/connect/apps/tiktok", headers: { cookie } });
+    expect((await app.inject({ url: "/api/connect/apps", headers: { cookie } })).json().tiktok).toMatchObject({ client_id: "tk", source: "railway" });
+  });
+
   it("refuses a state from another provider or a cancelled sign-in", async () => {
     const start = (await app.inject({ method: "POST", url: "/api/connect/youtube/start", headers: { cookie }, payload: { location_id: bexleyId } })).json();
     const state = new URL(start.url).searchParams.get("state")!;

@@ -1,10 +1,12 @@
 import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { lazy, Suspense, useState } from "react";
 import { api } from "../api";
 import { ErrorNote } from "../ui";
 
+const ClerkSignIn = lazy(() => import("./ClerkSignIn"));
+
 export default function LoginPage() {
-  const cfg = useQuery({ queryKey: ["auth-config"], queryFn: () => api<{ mode: "entra" | "dev" | "pilot"; domain: string }>("/auth/config") });
+  const cfg = useQuery({ queryKey: ["auth-config"], queryFn: () => api<{ mode: "entra" | "dev" | "pilot"; domain: string; clerk?: string | null }>("/auth/config") });
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [err, setErr] = useState<unknown>(null);
@@ -33,6 +35,12 @@ export default function LoginPage() {
             <b>Can't reach the AFM Connect server.</b> If this page is on Vercel, check that <code>vercel.json</code> points
             at your Railway address, and that <code>/health</code> on the Railway address shows <code>{'{"ok":true}'}</code>.
           </div>
+        )}
+        {cfg.data?.clerk && (
+          <>
+            <Suspense fallback={<p className="text-muted text-sm py-4">Loading sign-in…</p>}><ClerkSignIn publishableKey={cfg.data.clerk} /></Suspense>
+            <div className="flex items-center gap-3 my-4 text-xs font-bold uppercase tracking-wider text-muted"><span className="h-px flex-1 bg-plum-100" />Admin sign-in<span className="h-px flex-1 bg-plum-100" /></div>
+          </>
         )}
         {cfg.data?.mode === "entra" && (
           <a className="btn-primary w-full py-3 text-base" href="/auth/login">

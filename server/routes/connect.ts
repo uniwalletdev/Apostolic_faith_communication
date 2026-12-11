@@ -23,6 +23,8 @@ import { audit, nullableUuid, user, uuid } from "./util.js";
 // installed (META_APP_ID / META_APP_SECRET); see docs/CONNECTIONS.md.
 
 const enc = (s: string) => new TextEncoder().encode(s);
+type Social = "youtube" | "tiktok" | "x";
+const SOCIALS = ["youtube", "tiktok", "x"] as const;
 const META_SCOPES = ["pages_show_list", "pages_manage_posts", "pages_read_engagement", "business_management", "instagram_basic", "instagram_content_publish"];
 const WP_APP_ID = "7f4a6c1e-2b0d-4a8e-9c53-afc0c0ec7e01"; // fixed id so WordPress groups AFM Connect's passwords
 
@@ -32,6 +34,61 @@ export function connectRoutes(app: FastifyInstance, deps: Deps) {
   const { db, cfg } = deps;
   const graph = `https://graph.facebook.com/${cfg.meta.apiVersion}`;
   const metaReady = () => !!(cfg.meta.appId && cfg.meta.appSecret);
+
+  // ---------------------------------------------------------------- Developer app keys for YouTube, TikTok and X
+  // A national admin can paste them on the Connections page (secret stored encrypted);
+  // otherwise the Railway variables are used.
+  type AppKeys = { id: string; secret: string; source: "page" | "railway" | null };
+  const SOCIAL_APPS = "social_apps";
+  const savedApps = async (): Promise<Record<string, { client_id: string; secret_enc?: string; updated_at?: string }>> =>
+    (await db.query(`select value from settings where key = $1`, [SOCIAL_APPS])).rows[0]?.value ?? {};
+  async function appKeys(p: Social): Promise<AppKeys> {
+    const saved = (await savedApps())[p];
+    if (saved?.client_id) {
+      const secret = saved.secret_enc ? decryptJson<{ secret: string }>(saved.secret_enc, cfg.encryptionKey).secret : "";
+      return { id: saved.client_id, secret, source: "page" };
+    }
+    const [id, secret] = p === "youtube" ? [cfg.google.clientId, cfg.google.clientSecret]
+      : p === "tiktok" ? [cfg.tiktok.clientKey, cfg.tiktok.clientSecret] : [cfg.xapi.clientId, cfg.xapi.clientSecret];
+    return { id, secret, source: id ? "railway" : null };
+  }
+  const ready = (p: Social, k: AppKeys) => !!k.id && (p === "x" || !!k.secret);
+
+  app.get("/api/connect/apps", async (req) => {
+    requireCan(req, "manage", null);
+    const out: Record<string, { client_id: string; has_secret: boolean; source: AppKeys["source"]; ready: boolean }> = {};
+    for (const p of SOCIALS) {
+      const k = await appKeys(p);
+      out[p] = { client_id: k.id, has_secret: !!k.secret, source: k.source, ready: ready(p, k) };
+    }
+    return out;
+  });
+
+  app.put<{ Params: { provider: string } }>("/api/connect/apps/:provider", async (req) => {
+    const u = requireCan(req, "manage", null);
+    const p = z.enum(SOCIALS).parse(req.params.provider);
+    const b = z.object({ client_id: z.string().trim().min(4, "Paste the client ID").max(300), client_secret: z.string().trim().max(500).optional() }).parse(req.body);
+    const all = await savedApps();
+    const prev = all[p];
+    let secret_enc = prev?.secret_enc;
+    if (b.client_secret) secret_enc = encryptJson({ secret: b.client_secret }, cfg.encryptionKey);
+    else if (prev?.client_id !== b.client_id) secret_enc = undefined; // a new app needs its own secret
+    if (p !== "x" && !secret_enc) throw new HttpError(400, "Paste the client secret too.");
+    all[p] = { client_id: b.client_id, ...(secret_enc ? { secret_enc } : {}), updated_at: new Date().toISOString() };
+    await db.query(`insert into settings (key, value) values ($1,$2) on conflict (key) do update set value = excluded.value`, [SOCIAL_APPS, JSON.stringify(all)]);
+    await audit(deps, u, "update", "app_keys", p, { client_id: b.client_id, secret: secret_enc ? "set" : "none" });
+    return { ok: true };
+  });
+
+  app.delete<{ Params: { provider: string } }>("/api/connect/apps/:provider", async (req) => {
+    const u = requireCan(req, "manage", null);
+    const p = z.enum(SOCIALS).parse(req.params.provider);
+    const all = await savedApps();
+    delete all[p];
+    await db.query(`insert into settings (key, value) values ($1,$2) on conflict (key) do update set value = excluded.value`, [SOCIAL_APPS, JSON.stringify(all)]);
+    await audit(deps, u, "delete", "app_keys", p);
+    return { ok: true };
+  });
 
   const signState = (data: Record<string, unknown>) =>
     new SignJWT(data).setProtectedHeader({ alg: "HS256" }).setExpirationTime("20m").sign(enc(cfg.sessionSecret));
@@ -85,9 +142,9 @@ export function connectRoutes(app: FastifyInstance, deps: Deps) {
       metaAppId: cfg.meta.appId || null,
       whatsappConfigId: cfg.meta.whatsappConfigId || null,
       apiVersion: cfg.meta.apiVersion,
-      youtube: !!(cfg.google.clientId && cfg.google.clientSecret),
-      tiktok: !!(cfg.tiktok.clientKey && cfg.tiktok.clientSecret),
-      x: !!cfg.xapi.clientId,
+      youtube: ready("youtube", await appKeys("youtube")),
+      tiktok: ready("tiktok", await appKeys("tiktok")),
+      x: ready("x", await appKeys("x")),
       // Shown to whoever sets up the Meta app, so they can paste them in.
       setup: {
         facebookRedirect: `${cfg.publicBaseUrl}/api/connect/meta/callback`, appDomain: new URL(cfg.publicBaseUrl).hostname,
@@ -168,22 +225,18 @@ export function connectRoutes(app: FastifyInstance, deps: Deps) {
 
   // ---------------------------------------------------------------- YouTube, TikTok and X (OAuth sign-in)
 
-  type Social = "youtube" | "tiktok" | "x";
   const SOCIAL = {
     youtube: {
-      name: "YouTube", ready: () => !!(cfg.google.clientId && cfg.google.clientSecret), env: "GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET",
-      authorize: "https://accounts.google.com/o/oauth2/v2/auth",
-      params: () => ({ client_id: cfg.google.clientId, scope: "https://www.googleapis.com/auth/youtube.upload https://www.googleapis.com/auth/youtube.readonly", access_type: "offline", prompt: "consent", include_granted_scopes: "true" }),
+      name: "YouTube", authorize: "https://accounts.google.com/o/oauth2/v2/auth",
+      params: (k: AppKeys) => ({ client_id: k.id, scope: "https://www.googleapis.com/auth/youtube.upload https://www.googleapis.com/auth/youtube.readonly", access_type: "offline", prompt: "consent", include_granted_scopes: "true" }),
     },
     tiktok: {
-      name: "TikTok", ready: () => !!(cfg.tiktok.clientKey && cfg.tiktok.clientSecret), env: "TIKTOK_CLIENT_KEY and TIKTOK_CLIENT_SECRET",
-      authorize: "https://www.tiktok.com/v2/auth/authorize/",
-      params: () => ({ client_key: cfg.tiktok.clientKey, scope: "user.info.basic,video.upload" }),
+      name: "TikTok", authorize: "https://www.tiktok.com/v2/auth/authorize/",
+      params: (k: AppKeys) => ({ client_key: k.id, scope: "user.info.basic,video.upload" }),
     },
     x: {
-      name: "X", ready: () => !!cfg.xapi.clientId, env: "X_CLIENT_ID and X_CLIENT_SECRET",
-      authorize: "https://x.com/i/oauth2/authorize",
-      params: () => ({ client_id: cfg.xapi.clientId, scope: "tweet.read tweet.write users.read media.write offline.access" }),
+      name: "X", authorize: "https://x.com/i/oauth2/authorize",
+      params: (k: AppKeys) => ({ client_id: k.id, scope: "tweet.read tweet.write users.read media.write offline.access" }),
     },
   } as const;
   const redirect = (p: Social) => `${cfg.publicBaseUrl}/api/connect/${p}/callback`;
@@ -193,7 +246,8 @@ export function connectRoutes(app: FastifyInstance, deps: Deps) {
     const b = z.object({ location_id: nullableUuid }).parse(req.body);
     const u = requireCan(req, "manage", b.location_id);
     const sp = SOCIAL[p];
-    if (!sp.ready()) throw new HttpError(400, `One-click ${sp.name} isn't set up on this installation yet: whoever installed AFM Connect needs to add ${sp.env} (see the set-up steps on this page).`);
+    const keys = await appKeys(p);
+    if (!ready(p, keys)) throw new HttpError(400, `One-click ${sp.name} isn't set up yet: a national admin needs to add the ${sp.name} app keys (press Connect on the ${sp.name} card for the steps).`);
     // X uses PKCE: the secret half stays on our server, keyed by a short-lived session.
     let sid: string | null = null, challenge: string | undefined;
     if (p === "x") {
@@ -203,7 +257,7 @@ export function connectRoutes(app: FastifyInstance, deps: Deps) {
         [u.id, b.location_id, encryptJson({ verifier }, cfg.encryptionKey)])).rows[0].id;
     }
     const state = await signState({ kind: p, uid: u.id, location: b.location_id, sid });
-    const q: Record<string, string> = { ...sp.params(), redirect_uri: redirect(p), response_type: "code", state };
+    const q: Record<string, string> = { ...sp.params(keys), redirect_uri: redirect(p), response_type: "code", state };
     if (challenge) Object.assign(q, { code_challenge: challenge, code_challenge_method: "S256" });
     return { url: `${sp.authorize}?${new URLSearchParams(q)}` };
   });
@@ -215,34 +269,35 @@ export function connectRoutes(app: FastifyInstance, deps: Deps) {
     try {
       if (req.query.error) return back(reply, { connect_error: `${SOCIAL[p].name} sign-in was cancelled.` });
       const { u, location } = await readState(req, req.query.state, p);
+      const keys = await appKeys(p);
       const code = req.query.code ?? "";
       const post = (url: string, body: Record<string, string>, headers: Record<string, string> = {}) =>
         callJson<{ access_token: string; refresh_token?: string }>(deps.fetch, url, { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded", ...headers }, body: new URLSearchParams(body) });
       let label: string, secrets: Record<string, string>, config: Record<string, string> = {};
       if (p === "youtube") {
-        const t = await post("https://oauth2.googleapis.com/token", { code, client_id: cfg.google.clientId, client_secret: cfg.google.clientSecret, redirect_uri: redirect(p), grant_type: "authorization_code" });
+        const t = await post("https://oauth2.googleapis.com/token", { code, client_id: keys.id, client_secret: keys.secret, redirect_uri: redirect(p), grant_type: "authorization_code" });
         if (!t.refresh_token) throw new Error("Google didn't give a lasting sign-in. Remove AFM Connect at myaccount.google.com › Security › Third-party access, then press Connect again.");
         const ch = await callJson<{ items?: { id: string; snippet: { title: string } }[] }>(deps.fetch, "https://www.googleapis.com/youtube/v3/channels?part=snippet&mine=true", { headers: { Authorization: `Bearer ${t.access_token}` } });
         if (!ch.items?.length) throw new Error("That Google account has no YouTube channel. Sign in with the account (or Brand Account) that owns the church channel.");
         label = ch.items[0].snippet.title; config = { channel_id: ch.items[0].id, privacy: "public" };
-        secrets = { refresh_token: t.refresh_token, client_id: cfg.google.clientId, client_secret: cfg.google.clientSecret };
+        secrets = { refresh_token: t.refresh_token, client_id: keys.id, client_secret: keys.secret };
       } else if (p === "tiktok") {
-        const t = await post("https://open.tiktokapis.com/v2/oauth/token/", { code, client_key: cfg.tiktok.clientKey, client_secret: cfg.tiktok.clientSecret, redirect_uri: redirect(p), grant_type: "authorization_code" });
+        const t = await post("https://open.tiktokapis.com/v2/oauth/token/", { code, client_key: keys.id, client_secret: keys.secret, redirect_uri: redirect(p), grant_type: "authorization_code" });
         if (!t.refresh_token) throw new Error("TikTok didn't give a lasting sign-in. Please try again.");
         const me = await callJson<{ data?: { user?: { display_name?: string } } }>(deps.fetch, "https://open.tiktokapis.com/v2/user/info/?fields=display_name", { headers: { Authorization: `Bearer ${t.access_token}` } }).catch(() => null);
         label = me?.data?.user?.display_name ?? "TikTok"; config = { mode: "inbox" };
-        secrets = { refresh_token: t.refresh_token, client_key: cfg.tiktok.clientKey, client_secret: cfg.tiktok.clientSecret };
+        secrets = { refresh_token: t.refresh_token, client_key: keys.id, client_secret: keys.secret };
       } else {
         const sid = ((await jwtVerify(req.query.state!, enc(cfg.sessionSecret))).payload.sid as string) ?? "";
         const row = (await db.query(`delete from connect_sessions where id = $1 and user_id = $2 returning data_enc`, [sid, u.id])).rows[0];
         if (!row) throw new Error("That sign-in took too long. Please press Connect again.");
         const { verifier } = decryptJson<{ verifier: string }>(row.data_enc, cfg.encryptionKey);
-        const basic: Record<string, string> = cfg.xapi.clientSecret ? { Authorization: "Basic " + Buffer.from(`${cfg.xapi.clientId}:${cfg.xapi.clientSecret}`).toString("base64") } : {};
-        const t = await post("https://api.x.com/2/oauth2/token", { code, grant_type: "authorization_code", client_id: cfg.xapi.clientId, redirect_uri: redirect(p), code_verifier: verifier }, basic);
+        const basic: Record<string, string> = keys.secret ? { Authorization: "Basic " + Buffer.from(`${keys.id}:${keys.secret}`).toString("base64") } : {};
+        const t = await post("https://api.x.com/2/oauth2/token", { code, grant_type: "authorization_code", client_id: keys.id, redirect_uri: redirect(p), code_verifier: verifier }, basic);
         if (!t.refresh_token) throw new Error("X didn't give a lasting sign-in. Please try again.");
         const me = await callJson<{ data: { username: string } }>(deps.fetch, "https://api.x.com/2/users/me", { headers: { Authorization: `Bearer ${t.access_token}` } });
         label = `@${me.data.username}`;
-        secrets = { refresh_token: t.refresh_token, client_id: cfg.xapi.clientId, client_secret: cfg.xapi.clientSecret };
+        secrets = { refresh_token: t.refresh_token, client_id: keys.id, client_secret: keys.secret };
       }
       await save(u, location, p, label, config, secrets);
       return back(reply, { connected: p });

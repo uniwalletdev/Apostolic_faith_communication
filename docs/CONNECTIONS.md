@@ -103,8 +103,9 @@ Microsoft 365.
 ## YouTube, TikTok, X
 
 Staff press **Connect** and sign in to the church account. AFM Connect keeps an encrypted refresh token and gets a
-fresh access token each time it posts. Each platform needs one developer app, made once by whoever installed
-AFM Connect. The exact redirect address to paste is shown on the Connections page (press Connect on the card).
+fresh access token each time it posts. Each platform needs one developer app, made once. The exact redirect address
+is shown on the Connections page (press Connect on the card). A national admin then pastes the app's client ID and
+secret into the same dialog (stored encrypted), or sets the Railway variables below instead.
 
 | Platform | Where | What to do | Railway variables |
 |---|---|---|---|

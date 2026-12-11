@@ -12,7 +12,11 @@ export interface Deps {
   fetch: typeof fetch;
   storage: Storage;
   log: { info: (o: unknown, m?: string) => void; error: (o: unknown, m?: string) => void };
+  /** Checks a Clerk session token and returns who signed in (replaced in tests). */
+  clerk?: ClerkCheck;
 }
+
+export type ClerkCheck = (token: string) => Promise<{ email: string; verified: boolean; name: string | null }>;
 
 export const MAX_ATTEMPTS = 3;
 const FINAL = new Set(["sent", "manual", "skipped"]);

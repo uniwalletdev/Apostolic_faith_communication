@@ -394,7 +394,10 @@ const SOCIAL_HELP = {
 
 function SocialWizard({ provider, scope, options, onClose }: { provider: "youtube" | "tiktok" | "x"; scope: string | null; options?: Options; onClose: () => void }) {
   const h = SOCIAL_HELP[provider];
-  const ready = !!options?.[provider];
+  const { me } = useApp();
+  const qc = useQueryClient();
+  const [editKeys, setEditKeys] = useState(false);
+  const ready = !!options?.[provider] && !editKeys;
   const redirect = options?.setup[`${provider}Redirect` as const] ?? "";
   const start = useMutation({
     mutationFn: () => api<{ url: string }>(`/api/connect/${provider}/start`, { body: { location_id: scope } }),
@@ -412,21 +415,47 @@ function SocialWizard({ provider, scope, options, onClose }: { provider: "youtub
             <p className="text-sm bg-plum-50 rounded-xl p-3">{h.after}</p>
             <ErrorNote error={start.error} />
             <button className="btn-primary py-3" onClick={() => start.mutate()} disabled={start.isPending}>{start.isPending ? <Spinner /> : <ExternalLink size={16} />}Continue to {h.name}</button>
+            {me.is_national_admin && <button className="text-xs text-muted underline self-center" onClick={() => setEditKeys(true)}>Change the {h.name} app keys</button>}
           </>
+        ) : !me.is_national_admin ? (
+          <p className="text-sm">One-click {h.name} isn't switched on yet. Ask a national admin to press Connect on this card and add the {h.name} app keys. Until then, posts for {h.name} wait in the Outbox for a volunteer.</p>
         ) : (
           <>
-            <p className="text-sm">One-click {h.name} isn't switched on for this installation yet. Whoever installed AFM Connect does this once:</p>
+            <p className="text-sm">{editKeys ? `Paste the new keys for the church's ${h.name} app.` : `One-click ${h.name} needs a free ${h.name} developer app, made once for the whole church:`}</p>
             <Steps>
               <Step n={1} title={`Open ${h.setup.consoleName}`}><a className="btn-outline self-start px-3 py-1.5" href={h.setup.console} target="_blank" rel="noreferrer"><ExternalLink size={14} />Open</a></Step>
               <Step n={2} title="Create the app">{h.setup.steps}
                 <span className="flex flex-wrap items-center gap-2"><code className="text-xs break-all bg-plum-50 rounded px-2 py-1">{redirect}</code><button className="text-plum-500 underline text-xs" onClick={() => copy(redirect)}>copy</button></span></Step>
-              <Step n={3} title="Add two variables in Railway">Set <code>{h.setup.vars}</code> on the app service, then redeploy. This button then works for every location.</Step>
+              <Step n={3} title="Paste the app's keys here"><AppKeysForm provider={provider} onSaved={() => { setEditKeys(false); qc.invalidateQueries({ queryKey: ["connect-options"] }); }} /></Step>
             </Steps>
-            <p className="text-xs text-muted">Until then, posts for {h.name} wait in the Outbox for a volunteer to put up by hand.</p>
+            <p className="text-xs text-muted">The secret is stored encrypted. (Alternatively set <code>{h.setup.vars}</code> in Railway Variables.) Until it's set up, posts for {h.name} wait in the Outbox for a volunteer.</p>
           </>
         )}
       </div>
     </Modal>
+  );
+}
+
+function AppKeysForm({ provider, onSaved }: { provider: "youtube" | "tiktok" | "x"; onSaved: () => void }) {
+  const apps = useQuery({ queryKey: ["connect-apps"], queryFn: () => api<Record<string, { client_id: string; has_secret: boolean; source: string | null }>>("/api/connect/apps") });
+  const cur = apps.data?.[provider];
+  const [id, setId] = useState<string | null>(null);
+  const [secret, setSecret] = useState("");
+  const idValue = id ?? (cur?.source === "page" ? cur.client_id : "");
+  const save = useMutation({
+    mutationFn: () => api(`/api/connect/apps/${provider}`, { method: "PUT", body: { client_id: idValue, client_secret: secret || undefined } }),
+    onSuccess: () => { apps.refetch(); onSaved(); },
+  });
+  const idLabel = provider === "tiktok" ? "Client key" : "Client ID";
+  const keepSecret = cur?.source === "page" && cur.has_secret && idValue === cur.client_id;
+  return (
+    <form className="flex flex-col gap-2 mt-1" onSubmit={(e) => { e.preventDefault(); save.mutate(); }}>
+      <input className="input font-mono text-xs" aria-label={idLabel} placeholder={idLabel} value={idValue} onChange={(e) => setId(e.target.value)} required autoComplete="off" />
+      <input className="input font-mono text-xs" aria-label="Client secret" type="password" autoComplete="new-password"
+        placeholder={keepSecret ? "Client secret (saved; leave empty to keep)" : provider === "x" ? "Client secret (optional for X)" : "Client secret"} value={secret} onChange={(e) => setSecret(e.target.value)} />
+      <ErrorNote error={save.error} />
+      <button className="btn-primary self-start" disabled={save.isPending || !idValue}>{save.isPending ? <Spinner /> : null}Save keys</button>
+    </form>
   );
 }
 

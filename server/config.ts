@@ -56,6 +56,8 @@ export interface Config {
   google: { clientId: string; clientSecret: string };
   tiktok: { clientKey: string; clientSecret: string };
   xapi: { clientId: string; clientSecret: string };
+  /** Clerk sign-in, offered alongside the main sign-in when both keys are set. */
+  clerk: { publishableKey: string; secretKey: string };
   storage: {
     driver: "local" | "s3";
     dir: string;
@@ -173,6 +175,10 @@ export function loadConfig(): Config {
     google: { clientId: env("GOOGLE_CLIENT_ID", ""), clientSecret: env("GOOGLE_CLIENT_SECRET", "") },
     tiktok: { clientKey: env("TIKTOK_CLIENT_KEY", ""), clientSecret: env("TIKTOK_CLIENT_SECRET", "") },
     xapi: { clientId: env("X_CLIENT_ID", ""), clientSecret: env("X_CLIENT_SECRET", "") },
+    clerk: {
+      publishableKey: env("CLERK_PUBLISHABLE_KEY", env("VITE_CLERK_PUBLISHABLE_KEY", env("NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY", ""))).trim(),
+      secretKey: env("CLERK_SECRET_KEY", "").trim(),
+    },
     meta: {
       appId: env("META_APP_ID", ""),
       appSecret: env("META_APP_SECRET", ""),
@@ -211,6 +217,9 @@ export function configWarnings(cfg: Config): string[] {
   }
   if (cfg.env === "production" && !cfg.publicBaseUrl.startsWith("https://")) {
     w.push(`PUBLIC_BASE_URL is ${cfg.publicBaseUrl}: sign-in cookies are only marked secure on an https:// address.`);
+  }
+  if (!!cfg.clerk.publishableKey !== !!cfg.clerk.secretKey) {
+    w.push(`Clerk sign-in is off: ${cfg.clerk.secretKey ? "CLERK_PUBLISHABLE_KEY" : "CLERK_SECRET_KEY"} is missing. Add both keys from the Clerk dashboard (API keys).`);
   }
   if (cfg.authMode === "pilot" && cfg.env === "production") {
     w.push("Sign-in is in pilot mode (one shared test password). Use test data only; switch to AUTH_MODE=entra before real members join.");

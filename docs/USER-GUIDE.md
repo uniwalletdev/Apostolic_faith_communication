@@ -8,6 +8,10 @@ Go to the AFM Connect address (for example `https://connect.apostolicfaith.org.u
 **Sign in with your @apostolicfaith.org.uk account**. If it says you don't have access yet, ask a national admin
 to add you under **Staff & roles**.
 
+If Clerk sign-in is switched on, the login page also shows a Clerk sign-in box at the top: sign in or sign up with
+the email address a national admin added for you (or Google, if offered). Clerk checks the email; AFM Connect still
+only lets in people added under **Staff & roles**. The admin sign-in stays below it.
+
 The **Showing** box at the top left switches between all your locations and one location.
 
 ## Who can do what
