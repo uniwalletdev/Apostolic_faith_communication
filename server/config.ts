@@ -52,6 +52,10 @@ export interface Config {
   /** Address platforms and uploads use to reach files directly (the API server, e.g. on Railway). Defaults to publicBaseUrl. */
   mediaBaseUrl: string;
   meta: { appId: string; appSecret: string; whatsappConfigId: string; apiVersion: string };
+  /** One-click YouTube, TikTok and X: each needs an app made once by whoever installs AFM Connect. */
+  google: { clientId: string; clientSecret: string };
+  tiktok: { clientKey: string; clientSecret: string };
+  xapi: { clientId: string; clientSecret: string };
   storage: {
     driver: "local" | "s3";
     dir: string;
@@ -166,6 +170,9 @@ export function loadConfig(): Config {
     },
     // One Meta app (created once by whoever installs AFM Connect) turns on the
     // one-click "Continue with Facebook" and WhatsApp sign-up buttons.
+    google: { clientId: env("GOOGLE_CLIENT_ID", ""), clientSecret: env("GOOGLE_CLIENT_SECRET", "") },
+    tiktok: { clientKey: env("TIKTOK_CLIENT_KEY", ""), clientSecret: env("TIKTOK_CLIENT_SECRET", "") },
+    xapi: { clientId: env("X_CLIENT_ID", ""), clientSecret: env("X_CLIENT_SECRET", "") },
     meta: {
       appId: env("META_APP_ID", ""),
       appSecret: env("META_APP_SECRET", ""),

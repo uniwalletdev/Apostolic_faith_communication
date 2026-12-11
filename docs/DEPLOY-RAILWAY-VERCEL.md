@@ -56,7 +56,7 @@ The quickest way to get AFM Connect live for a pilot, before handing it to the c
 
    Web addresses can be written with or without `https://` and a trailing `/`.
 
-   Optional: `META_APP_ID` / `META_APP_SECRET` / `META_WHATSAPP_CONFIG_ID` (one-click Facebook, Instagram and WhatsApp; see CONNECTIONS.md › One-time setup), `ANTHROPIC_API_KEY` (Claude picks sermon moments), `TRANSCRIBE_API_KEY` (automatic transcripts),
+   Optional: `META_APP_ID` / `META_APP_SECRET` / `META_WHATSAPP_CONFIG_ID` (one-click Facebook, Instagram and WhatsApp; see CONNECTIONS.md › One-time setup), `GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET`, `TIKTOK_CLIENT_KEY`/`TIKTOK_CLIENT_SECRET`, `X_CLIENT_ID`/`X_CLIENT_SECRET` (one-click YouTube, TikTok and X; see CONNECTIONS.md › YouTube, TikTok, X), `ANTHROPIC_API_KEY` (Claude picks sermon moments), `TRANSCRIBE_API_KEY` (automatic transcripts),
    `ALLOWED_EMAIL_DOMAIN` (default `apostolicfaith.org.uk`).
 
 6. Deploy. At start-up AFM Connect waits for the database, creates the tables, adds the starting

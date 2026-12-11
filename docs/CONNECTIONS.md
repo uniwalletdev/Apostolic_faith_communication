@@ -102,13 +102,25 @@ Microsoft 365.
 
 ## YouTube, TikTok, X
 
-These are **volunteer-assisted** for now: AFM Connect prepares the caption and image and puts them in the Outbox.
+Staff press **Connect** and sign in to the church account. AFM Connect keeps an encrypted refresh token and gets a
+fresh access token each time it posts. Each platform needs one developer app, made once by whoever installed
+AFM Connect. The exact redirect address to paste is shown on the Connections page (press Connect on the card).
 
-- **YouTube** automatic uploads need Google to verify the church's Google Cloud app (YouTube Data API audit).
-- **TikTok** automatic posting needs TikTok to audit the app (Content Posting API).
-- **X** automatic posting needs a paid API plan.
+| Platform | Where | What to do | Railway variables |
+|---|---|---|---|
+| YouTube | console.cloud.google.com | New project › enable **YouTube Data API v3** › OAuth consent screen (External) › Credentials › **OAuth client ID** (Web application), redirect `https://<PUBLIC_BASE_URL>/api/connect/youtube/callback` | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` |
+| TikTok | developers.tiktok.com | Create app › add **Login Kit** and **Content Posting API** › redirect `https://<PUBLIC_BASE_URL>/api/connect/tiktok/callback` › scopes `user.info.basic`, `video.upload` | `TIKTOK_CLIENT_KEY`, `TIKTOK_CLIENT_SECRET` |
+| X | developer.x.com | Project › App › **User authentication settings**: OAuth 2.0, Web App, Read and write, callback `https://<PUBLIC_BASE_URL>/api/connect/x/callback` | `X_CLIENT_ID`, `X_CLIENT_SECRET` |
 
-When approvals arrive, each becomes a plug-in like the others (see `ARCHITECTURE.md`).
+What happens until each platform approves the app:
+
+- **YouTube** uploads work straight away, but Google keeps them **private** until the app passes the YouTube API
+  audit. Publish them from YouTube Studio meanwhile.
+- **TikTok** clips go to the church account's **TikTok inbox**; tap the notification in the TikTok app to post.
+  After TikTok's Content Posting audit, add the `video.publish` scope, set the connection's mode to `direct` and press Connect again to post automatically.
+- **X** posts work on the free API plan, which allows a limited number of posts a month.
+
+YouTube and TikTok only take videos (sermon clips). Text and picture posts for them are left in the Outbox.
 
 ## Phone calendars and "We're live"
 

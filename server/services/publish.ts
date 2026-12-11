@@ -1,3 +1,4 @@
+import { encryptJson } from "../lib/crypto.js";
 import type { Config } from "../config.js";
 import type { Db } from "../db.js";
 import { plugin } from "../channels/index.js";
@@ -67,7 +68,10 @@ export async function publishPost(deps: Deps, postId: string): Promise<string> {
         if (!conn && p.secretFields.length > 0) {
           result = { status: "manual", detail: `${p.label} is not connected yet. Ready for a volunteer to post by hand.` };
         } else {
-          result = await p.publish({ db, publicBaseUrl: cfg.publicBaseUrl, connection: conn ?? { config: {}, secrets: {} }, fetch: deps.fetch }, { post, imageUrl, image, video });
+          const saveSecrets = conn ? async (patch: Record<string, string>) => {
+            await db.query(`update connections set secret_enc = $2 where id = $1`, [conn.id, encryptJson({ ...conn.secrets, ...patch }, cfg.encryptionKey)]);
+          } : undefined;
+          result = await p.publish({ db, publicBaseUrl: cfg.publicBaseUrl, connection: conn ?? { config: {}, secrets: {} }, fetch: deps.fetch, saveSecrets }, { post, imageUrl, image, video });
         }
       }
     } catch (e) {

@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { jwtVerify, SignJWT } from "jose";
 import { z } from "zod";
@@ -17,6 +17,7 @@ import { audit, nullableUuid, user, uuid } from "./util.js";
 //   WhatsApp              Meta's Embedded Signup pop-up (keeps the Business app)
 //   Website (WordPress)   WordPress's own "Approve" screen for app passwords
 //   Telegram              paste the bot token; we find the channel ourselves
+//   YouTube / TikTok / X  sign in to the church account (OAuth); we keep a refresh token
 //
 // Facebook and WhatsApp need one Meta app, set up once when AFM Connect is
 // installed (META_APP_ID / META_APP_SECRET); see docs/CONNECTIONS.md.
@@ -84,8 +85,14 @@ export function connectRoutes(app: FastifyInstance, deps: Deps) {
       metaAppId: cfg.meta.appId || null,
       whatsappConfigId: cfg.meta.whatsappConfigId || null,
       apiVersion: cfg.meta.apiVersion,
+      youtube: !!(cfg.google.clientId && cfg.google.clientSecret),
+      tiktok: !!(cfg.tiktok.clientKey && cfg.tiktok.clientSecret),
+      x: !!cfg.xapi.clientId,
       // Shown to whoever sets up the Meta app, so they can paste them in.
-      setup: { facebookRedirect: `${cfg.publicBaseUrl}/api/connect/meta/callback`, appDomain: new URL(cfg.publicBaseUrl).hostname },
+      setup: {
+        facebookRedirect: `${cfg.publicBaseUrl}/api/connect/meta/callback`, appDomain: new URL(cfg.publicBaseUrl).hostname,
+        youtubeRedirect: `${cfg.publicBaseUrl}/api/connect/youtube/callback`, tiktokRedirect: `${cfg.publicBaseUrl}/api/connect/tiktok/callback`, xRedirect: `${cfg.publicBaseUrl}/api/connect/x/callback`,
+      },
     };
   });
 
@@ -157,6 +164,89 @@ export function connectRoutes(app: FastifyInstance, deps: Deps) {
     }
     await db.query(`delete from connect_sessions where id = $1 or expires_at < now()`, [s.id]);
     return { connected: done, instagramMissing: b.instagram && !ig };
+  });
+
+  // ---------------------------------------------------------------- YouTube, TikTok and X (OAuth sign-in)
+
+  type Social = "youtube" | "tiktok" | "x";
+  const SOCIAL = {
+    youtube: {
+      name: "YouTube", ready: () => !!(cfg.google.clientId && cfg.google.clientSecret), env: "GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET",
+      authorize: "https://accounts.google.com/o/oauth2/v2/auth",
+      params: () => ({ client_id: cfg.google.clientId, scope: "https://www.googleapis.com/auth/youtube.upload https://www.googleapis.com/auth/youtube.readonly", access_type: "offline", prompt: "consent", include_granted_scopes: "true" }),
+    },
+    tiktok: {
+      name: "TikTok", ready: () => !!(cfg.tiktok.clientKey && cfg.tiktok.clientSecret), env: "TIKTOK_CLIENT_KEY and TIKTOK_CLIENT_SECRET",
+      authorize: "https://www.tiktok.com/v2/auth/authorize/",
+      params: () => ({ client_key: cfg.tiktok.clientKey, scope: "user.info.basic,video.upload" }),
+    },
+    x: {
+      name: "X", ready: () => !!cfg.xapi.clientId, env: "X_CLIENT_ID and X_CLIENT_SECRET",
+      authorize: "https://x.com/i/oauth2/authorize",
+      params: () => ({ client_id: cfg.xapi.clientId, scope: "tweet.read tweet.write users.read media.write offline.access" }),
+    },
+  } as const;
+  const redirect = (p: Social) => `${cfg.publicBaseUrl}/api/connect/${p}/callback`;
+
+  app.post<{ Params: { provider: string } }>("/api/connect/:provider/start", async (req) => {
+    const p = z.enum(["youtube", "tiktok", "x"]).parse(req.params.provider) as Social;
+    const b = z.object({ location_id: nullableUuid }).parse(req.body);
+    const u = requireCan(req, "manage", b.location_id);
+    const sp = SOCIAL[p];
+    if (!sp.ready()) throw new HttpError(400, `One-click ${sp.name} isn't set up on this installation yet: whoever installed AFM Connect needs to add ${sp.env} (see the set-up steps on this page).`);
+    // X uses PKCE: the secret half stays on our server, keyed by a short-lived session.
+    let sid: string | null = null, challenge: string | undefined;
+    if (p === "x") {
+      const verifier = randomBytes(32).toString("base64url");
+      challenge = createHash("sha256").update(verifier).digest("base64url");
+      sid = (await db.query(`insert into connect_sessions (user_id, location_id, provider, data_enc) values ($1,$2,'x_pkce',$3) returning id`,
+        [u.id, b.location_id, encryptJson({ verifier }, cfg.encryptionKey)])).rows[0].id;
+    }
+    const state = await signState({ kind: p, uid: u.id, location: b.location_id, sid });
+    const q: Record<string, string> = { ...sp.params(), redirect_uri: redirect(p), response_type: "code", state };
+    if (challenge) Object.assign(q, { code_challenge: challenge, code_challenge_method: "S256" });
+    return { url: `${sp.authorize}?${new URLSearchParams(q)}` };
+  });
+
+  app.get<{ Params: { provider: string }; Querystring: Record<string, string> }>("/api/connect/:provider/callback", async (req, reply) => {
+    const parsed = z.enum(["youtube", "tiktok", "x"]).safeParse(req.params.provider);
+    if (!parsed.success) return back(reply, { connect_error: "Unknown sign-in" });
+    const p = parsed.data as Social;
+    try {
+      if (req.query.error) return back(reply, { connect_error: `${SOCIAL[p].name} sign-in was cancelled.` });
+      const { u, location } = await readState(req, req.query.state, p);
+      const code = req.query.code ?? "";
+      const post = (url: string, body: Record<string, string>, headers: Record<string, string> = {}) =>
+        callJson<{ access_token: string; refresh_token?: string }>(deps.fetch, url, { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded", ...headers }, body: new URLSearchParams(body) });
+      let label: string, secrets: Record<string, string>, config: Record<string, string> = {};
+      if (p === "youtube") {
+        const t = await post("https://oauth2.googleapis.com/token", { code, client_id: cfg.google.clientId, client_secret: cfg.google.clientSecret, redirect_uri: redirect(p), grant_type: "authorization_code" });
+        if (!t.refresh_token) throw new Error("Google didn't give a lasting sign-in. Remove AFM Connect at myaccount.google.com › Security › Third-party access, then press Connect again.");
+        const ch = await callJson<{ items?: { id: string; snippet: { title: string } }[] }>(deps.fetch, "https://www.googleapis.com/youtube/v3/channels?part=snippet&mine=true", { headers: { Authorization: `Bearer ${t.access_token}` } });
+        if (!ch.items?.length) throw new Error("That Google account has no YouTube channel. Sign in with the account (or Brand Account) that owns the church channel.");
+        label = ch.items[0].snippet.title; config = { channel_id: ch.items[0].id, privacy: "public" };
+        secrets = { refresh_token: t.refresh_token, client_id: cfg.google.clientId, client_secret: cfg.google.clientSecret };
+      } else if (p === "tiktok") {
+        const t = await post("https://open.tiktokapis.com/v2/oauth/token/", { code, client_key: cfg.tiktok.clientKey, client_secret: cfg.tiktok.clientSecret, redirect_uri: redirect(p), grant_type: "authorization_code" });
+        if (!t.refresh_token) throw new Error("TikTok didn't give a lasting sign-in. Please try again.");
+        const me = await callJson<{ data?: { user?: { display_name?: string } } }>(deps.fetch, "https://open.tiktokapis.com/v2/user/info/?fields=display_name", { headers: { Authorization: `Bearer ${t.access_token}` } }).catch(() => null);
+        label = me?.data?.user?.display_name ?? "TikTok"; config = { mode: "inbox" };
+        secrets = { refresh_token: t.refresh_token, client_key: cfg.tiktok.clientKey, client_secret: cfg.tiktok.clientSecret };
+      } else {
+        const sid = ((await jwtVerify(req.query.state!, enc(cfg.sessionSecret))).payload.sid as string) ?? "";
+        const row = (await db.query(`delete from connect_sessions where id = $1 and user_id = $2 returning data_enc`, [sid, u.id])).rows[0];
+        if (!row) throw new Error("That sign-in took too long. Please press Connect again.");
+        const { verifier } = decryptJson<{ verifier: string }>(row.data_enc, cfg.encryptionKey);
+        const basic: Record<string, string> = cfg.xapi.clientSecret ? { Authorization: "Basic " + Buffer.from(`${cfg.xapi.clientId}:${cfg.xapi.clientSecret}`).toString("base64") } : {};
+        const t = await post("https://api.x.com/2/oauth2/token", { code, grant_type: "authorization_code", client_id: cfg.xapi.clientId, redirect_uri: redirect(p), code_verifier: verifier }, basic);
+        if (!t.refresh_token) throw new Error("X didn't give a lasting sign-in. Please try again.");
+        const me = await callJson<{ data: { username: string } }>(deps.fetch, "https://api.x.com/2/users/me", { headers: { Authorization: `Bearer ${t.access_token}` } });
+        label = `@${me.data.username}`;
+        secrets = { refresh_token: t.refresh_token, client_id: cfg.xapi.clientId, client_secret: cfg.xapi.clientSecret };
+      }
+      await save(u, location, p, label, config, secrets);
+      return back(reply, { connected: p });
+    } catch (e) { return fail(reply, e); }
   });
 
   // ---------------------------------------------------------------- WhatsApp (Embedded Signup)

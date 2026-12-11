@@ -18,7 +18,7 @@ export async function findConnection(db: Queryable, encKey: string, locationId: 
   return { id: row.id, config: row.config ?? {}, secrets: row.secret_enc ? decryptJson(row.secret_enc, encKey) : {} };
 }
 
-/** Channels that map to a location module switch. YouTube/TikTok/X are always allowed (volunteer-assisted). */
+/** Channels that map to a location module switch. YouTube/TikTok/X are always allowed. */
 const MODULE_FOR_CHANNEL: Record<string, string> = {
   whatsapp: "whatsapp", website: "website", facebook: "facebook", instagram: "instagram", telegram: "telegram", email: "email",
 };

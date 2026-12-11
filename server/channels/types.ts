@@ -25,6 +25,8 @@ export interface PublishContext {
   publicBaseUrl: string;
   connection: Connection;
   fetch: typeof fetch;
+  /** Stores updated secrets (e.g. a rotated refresh token) on this connection. */
+  saveSecrets?: (patch: Record<string, string>) => Promise<void>;
 }
 
 export interface PublishVideo {
