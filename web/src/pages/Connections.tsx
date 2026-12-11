@@ -11,15 +11,15 @@ interface Options { meta: boolean; whatsapp: boolean; youtube?: boolean; tiktok?
 
 /** How each platform looks and what it is for, in plain words. */
 const LOOK: Record<string, { icon: ReactNode; bg: string; what: string }> = {
-  whatsapp: { icon: <MessageCircle size={20} />, bg: "bg-[#25D366]", what: "Reminders, the memory verse and replies to members who message the church number." },
-  facebook: { icon: <Facebook size={20} />, bg: "bg-[#1877F2]", what: "Posts, events and sermon clips on the church Facebook Page." },
-  instagram: { icon: <Instagram size={20} />, bg: "bg-gradient-to-br from-[#F58529] via-[#DD2A7B] to-[#8134AF]", what: "Pictures and sermon clips (Reels). Connects together with Facebook." },
-  website: { icon: <Globe size={20} />, bg: "bg-plum", what: "News and events published on the church website." },
-  telegram: { icon: <Send size={20} />, bg: "bg-[#229ED9]", what: "Posts to the church Telegram channel." },
-  email: { icon: <Mail size={20} />, bg: "bg-gold text-plum", what: "Emails the newsletter or announcements to a mailing list." },
-  youtube: { icon: <Youtube size={20} />, bg: "bg-[#FF0000]", what: "Sermon clips uploaded as YouTube Shorts on the church channel." },
-  tiktok: { icon: <Music2 size={20} />, bg: "bg-ink", what: "Sermon clips sent to the church TikTok account, ready to post." },
-  x: { icon: <Twitter size={20} />, bg: "bg-ink", what: "Announcements and events posted on the church X account." },
+  whatsapp: { icon: <MessageCircle size={16} />, bg: "bg-[#25D366]", what: "Reminders, memory verse, member replies" },
+  facebook: { icon: <Facebook size={16} />, bg: "bg-[#1877F2]", what: "Posts, events and clips on the Page" },
+  instagram: { icon: <Instagram size={16} />, bg: "bg-gradient-to-br from-[#F58529] via-[#DD2A7B] to-[#8134AF]", what: "Pictures and Reels · connects with Facebook" },
+  website: { icon: <Globe size={16} />, bg: "bg-plum", what: "News and events on the church website" },
+  telegram: { icon: <Send size={16} />, bg: "bg-[#229ED9]", what: "Posts to the Telegram channel" },
+  email: { icon: <Mail size={16} />, bg: "bg-gold text-plum", what: "Newsletter and announcements by email" },
+  youtube: { icon: <Youtube size={16} />, bg: "bg-[#FF0000]", what: "Sermon clips as YouTube Shorts" },
+  tiktok: { icon: <Music2 size={16} />, bg: "bg-ink", what: "Sermon clips, ready to post" },
+  x: { icon: <Twitter size={16} />, bg: "bg-ink", what: "Announcements and events" },
 };
 
 export default function ConnectionsPage() {
@@ -53,38 +53,38 @@ export default function ConnectionsPage() {
   const scopeName = scope ? scopes.find((s) => s.id === scope)?.name : "the whole church (national)";
 
   return (
-    <Page title="Connections" subtitle="Press Connect and sign in to each account. AFM Connect does the technical part, and the church keeps ownership of every account.">
+    <Page title="Connections" subtitle="Press Connect and sign in to each account. The church keeps ownership of every account.">
       <div className="flex flex-wrap items-center gap-2 sm:gap-3">
         <span className="label mb-0">Accounts for</span>
         <select className="input w-full sm:w-80" value={scope ?? ""} onChange={(e) => setScope(e.target.value || null)}>
           {scopes.map((s) => <option key={s.id ?? "n"} value={s.id ?? ""}>{s.id ? s.name : "National / shared (used by every location without its own)"}</option>)}
         </select>
+        {conns.data && <span className="chip bg-leaf-soft text-leaf sm:ml-auto">{lookups.channels.filter((ch) => inScope(ch.key) || (scope !== null && national(ch.key))).length} of {lookups.channels.length} connected</span>}
       </div>
-      {notice && <div className={`rounded-xl px-4 py-3 text-sm font-bold flex justify-between gap-3 ${notice.ok ? "bg-leaf-soft text-leaf" : "bg-rose-soft text-rose"}`}>{notice.text}<button onClick={() => setNotice(null)} aria-label="Dismiss">✕</button></div>}
+      {notice && <div className={`rounded-lg px-3 py-2 text-sm font-bold flex justify-between gap-3 ${notice.ok ? "bg-leaf-soft text-leaf" : "bg-rose-soft text-rose"}`}>{notice.text}<button onClick={() => setNotice(null)} aria-label="Dismiss">✕</button></div>}
 
-      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
         {lookups.channels.map((ch) => {
           const c = inScope(ch.key);
           const inherited = !c && scope !== null ? national(ch.key) : undefined;
-          const look = LOOK[ch.key] ?? { icon: <Globe size={20} />, bg: "bg-plum", what: "" };
+          const look = LOOK[ch.key] ?? { icon: <Globe size={16} />, bg: "bg-plum", what: "" };
           return (
-            <div key={ch.key} className="card flex flex-col gap-3">
-              <div className="flex items-center gap-3">
-                <div className={`h-10 w-10 shrink-0 rounded-xl grid place-items-center text-white ${look.bg}`}>{look.icon}</div>
-                <div className="min-w-0 flex-1"><div className="font-bold text-lg leading-tight">{ch.label}</div>
-                  {c?.label && <div className="text-xs text-muted truncate">{c.label}</div>}</div>
+            <div key={ch.key} className="card flex flex-col gap-2">
+              <div className="flex items-center gap-2.5">
+                <div className={`h-8 w-8 shrink-0 rounded-lg grid place-items-center text-white ${look.bg}`}>{look.icon}</div>
+                <div className="min-w-0 flex-1"><div className="font-bold leading-tight">{ch.label}</div>
+                  <div className="text-xs text-muted truncate">{c?.label || (inherited ? `Uses national${inherited.label ? `: ${inherited.label}` : ""}` : look.what)}</div></div>
                 {ch.assisted ? <span className="chip bg-gold-soft text-gold-dark">Volunteer posts</span> : c ? <Status value={c.status} /> : inherited ? <span className="chip bg-leaf-soft text-leaf">Uses national</span> : <Status value="not_connected" />}
               </div>
-              <p className="text-sm text-muted">{ch.assisted ? ch.howToConnect : look.what}</p>
-              {inherited && <p className="text-xs text-muted">Uses the national account{inherited.label ? ` (${inherited.label})` : ""}. Connect here only if {scopeName} has its own.</p>}
+              {ch.assisted && <p className="text-xs text-muted">{ch.howToConnect}</p>}
               {c?.last_error && <div className="text-xs text-rose">{c.last_error}</div>}
               {c && testMsg[c.id] && <div className={`text-xs font-bold ${testMsg[c.id].ok ? "text-leaf" : "text-rose"}`}>{testMsg[c.id].message}</div>}
               {!ch.assisted && (
                 <div className="flex flex-wrap items-center gap-2 mt-auto">
-                  <button className={c ? "btn-outline px-3 py-1.5" : "btn-primary px-4 py-2"} onClick={() => setWizard(ch.key === "instagram" ? "facebook" : ch.key)}>{c ? "Reconnect" : "Connect"}</button>
-                  {c && <button className="btn-outline px-3 py-1.5" onClick={() => test.mutate(c.id)} disabled={test.isPending}><CheckCircle2 size={14} />Test</button>}
-                  {c && <button className="btn-danger px-3 py-1.5" title="Disconnect" onClick={() => confirm(`Disconnect ${ch.label}?`) && remove.mutate(c.id)}><Trash2 size={14} /></button>}
-                  <button className="ml-auto text-xs text-muted underline" onClick={() => setManual(ch)}>Enter details by hand</button>
+                  <button className={c ? "btn-outline px-3 py-1" : inherited ? "btn-outline px-3 py-1" : "btn-primary px-3.5 py-1.5"} title={inherited ? `Only if ${scopeName} has its own account` : undefined} onClick={() => setWizard(ch.key === "instagram" ? "facebook" : ch.key)}>{c ? "Reconnect" : "Connect"}</button>
+                  {c && <button className="btn-outline px-3 py-1" onClick={() => test.mutate(c.id)} disabled={test.isPending}><CheckCircle2 size={14} />Test</button>}
+                  {c && <button className="btn-danger px-2.5 py-1" title="Disconnect" onClick={() => confirm(`Disconnect ${ch.label}?`) && remove.mutate(c.id)}><Trash2 size={14} /></button>}
+                  <button className="ml-auto text-xs text-muted underline" onClick={() => setManual(ch)}>By hand</button>
                 </div>
               )}
               {c?.last_checked_at && <div className="text-[11px] text-muted">Checked {fmtDateTime(c.last_checked_at)}</div>}

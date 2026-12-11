@@ -38,6 +38,9 @@ const STATUS_TEXT: Record<string, string> = {
   opted_out: "Opted out", not_connected: "Not connected",
 };
 
+export const CHANNEL_NAME: Record<string, string> = { whatsapp: "WhatsApp", facebook: "Facebook", instagram: "Instagram", website: "Website", telegram: "Telegram", email: "Email", youtube: "YouTube", tiktok: "TikTok", x: "X" };
+export const channelName = (k: string) => CHANNEL_NAME[k] ?? k;
+
 export function Status({ value }: { value: string }) {
   const text = STATUS_TEXT[value] ?? value.charAt(0).toUpperCase() + value.slice(1).replace(/_/g, " ");
   return <span className={`chip ${STATUS_STYLE[value] ?? ""}`}>{text}</span>;
@@ -45,15 +48,24 @@ export function Status({ value }: { value: string }) {
 
 export function Page({ title, subtitle, actions, children }: { title: string; subtitle?: ReactNode; actions?: ReactNode; children: ReactNode }) {
   return (
-    <div className="flex flex-col gap-4 sm:gap-5">
-      <div className="flex flex-wrap items-end justify-between gap-3">
+    <div className="flex flex-col gap-3 sm:gap-4">
+      <div className="flex flex-wrap items-end justify-between gap-2">
         <div>
-          <h1 className="text-2xl sm:text-3xl font-bold text-plum break-words">{title}</h1>
-          {subtitle && <div className="text-sm text-muted mt-1">{subtitle}</div>}
+          <h1 className="text-xl sm:text-2xl font-bold text-plum break-words">{title}</h1>
+          {subtitle && <div className="text-sm text-muted mt-0.5 max-w-3xl">{subtitle}</div>}
         </div>
         {actions && <div className="flex flex-wrap gap-2">{actions}</div>}
       </div>
       {children}
+    </div>
+  );
+}
+
+/** A row of pill tabs. */
+export function Tabs<T extends string>({ tabs, value, onChange }: { tabs: readonly (readonly [T, string])[]; value: T; onChange: (v: T) => void }) {
+  return (
+    <div className="flex flex-wrap gap-1.5" role="tablist">
+      {tabs.map(([k, label]) => <button key={k} role="tab" aria-selected={value === k} onClick={() => onChange(k)} className={`chip px-3 py-1 text-sm ${value === k ? "bg-plum-500 text-white" : "hover:bg-plum-100"}`}>{label}</button>)}
     </div>
   );
 }
@@ -77,8 +89,8 @@ export function Modal({ title, onClose, children, wide }: { title: string; onClo
   return (
     <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-ink/40 p-2 sm:p-4" onMouseDown={onClose}>
       <div className={`card w-full p-4 sm:p-5 ${wide ? "max-w-4xl" : "max-w-xl"} my-2 sm:my-8`} onMouseDown={(e) => e.stopPropagation()} role="dialog" aria-label={title}>
-        <div className="flex items-center justify-between mb-4">
-          <h2 className="text-xl font-bold text-plum">{title}</h2>
+        <div className="flex items-center justify-between mb-3">
+          <h2 className="text-lg font-bold text-plum">{title}</h2>
           <button className="p-1 rounded-lg hover:bg-plum-50" onClick={onClose} aria-label="Close"><X size={20} /></button>
         </div>
         {children}
@@ -88,12 +100,12 @@ export function Modal({ title, onClose, children, wide }: { title: string; onClo
 }
 
 export function Empty({ children }: { children: ReactNode }) {
-  return <div className="text-center text-muted py-10 text-sm">{children}</div>;
+  return <div className="text-center text-muted py-6 text-sm">{children}</div>;
 }
 
 export function ErrorNote({ error }: { error: unknown }) {
   if (!error) return null;
-  return <div className="rounded-xl bg-rose-soft text-rose px-4 py-3 text-sm font-bold">{(error as Error).message}</div>;
+  return <div className="rounded-lg bg-rose-soft text-rose px-3 py-2 text-sm font-bold">{(error as Error).message}</div>;
 }
 
 export function Checkboxes({ options, value, onChange }: { options: { key: string; label: string; hint?: string }[]; value: string[]; onChange: (v: string[]) => void }) {
@@ -104,7 +116,7 @@ export function Checkboxes({ options, value, onChange }: { options: { key: strin
         return (
           <button type="button" key={o.key} title={o.hint}
             onClick={() => onChange(on ? value.filter((v) => v !== o.key) : [...value, o.key])}
-            className={`rounded-xl border-2 px-3 py-1.5 text-sm font-bold transition ${on ? "border-plum-500 bg-plum-100 text-plum-500" : "border-plum-100 bg-white text-muted hover:border-plum-500"}`}>
+            className={`rounded-lg border-2 px-2.5 py-1 text-sm font-bold transition ${on ? "border-plum-500 bg-plum-100 text-plum-500" : "border-plum-100 bg-white text-muted hover:border-plum-500"}`}>
             {on ? "✓ " : ""}{o.label}
           </button>
         );

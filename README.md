@@ -21,7 +21,7 @@ on time, by itself, to WhatsApp, phone calendars, the website and social media.
 | **Members & consent** | Members join by sending `JOIN BEXLEY` (or their location's code) on WhatsApp. `STOP` stops everything. Consent is recorded; members can be erased completely. |
 | **Prayer requests** | Members send `PRAY …` on WhatsApp. Pastors see the requests privately. |
 | **Outbox** | Platforms not yet connected or approved (e.g. TikTok) become a volunteer task: copy caption, download image, mark as posted. |
-| **Locations & modules** | 18 locations from the website are pre-loaded. Each switches on only the features it's ready for. |
+| **Locations** | 18 locations from the website are pre-loaded. Each switches on only the features it's ready for. |
 | **Staff & roles** | Sign in with the church Microsoft 365 account. Roles: national admin, location admin, pastor, media volunteer. |
 | **Activity log** | Every change is recorded with who made it. |
 

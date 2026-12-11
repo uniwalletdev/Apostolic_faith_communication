@@ -15,35 +15,40 @@ export default function LocationsPage() {
   const locs = useQuery({ queryKey: ["locations"], queryFn: () => api<Loc[]>("/api/locations") });
   const [edit, setEdit] = useState<Partial<Loc> | null>(null);
   const [mods, setMods] = useState<Loc | null>(null);
+  const [find, setFind] = useState("");
   const groups = ["hq", "church", "group", "european_group"];
   const refresh = () => { qc.invalidateQueries({ queryKey: ["locations"] }); qc.invalidateQueries({ queryKey: ["lookups"] }); };
 
   return (
-    <Page title="Locations & modules" subtitle="Bexley HQ, churches, UK groups and European groups. Each location switches on the features it is ready for."
+    <Page title="Locations" subtitle="Each location switches on the features it is ready for. Copy a JOIN link for posters and pinned messages."
       actions={me.is_national_admin && <button className="btn-primary" onClick={() => setEdit({ kind: "group", country: "United Kingdom", timezone: "Europe/London", active: true })}><Plus size={16} />Add location</button>}>
+      <input className="input sm:w-72" placeholder="Find a location…" value={find} onChange={(e) => setFind(e.target.value)} aria-label="Find a location" />
       {groups.map((g) => {
-        const rows = locs.data?.filter((l) => l.kind === g) ?? [];
+        const q = find.trim().toLowerCase();
+        const rows = locs.data?.filter((l) => l.kind === g && (!q || `${l.name} ${l.code} ${l.address ?? ""}`.toLowerCase().includes(q))) ?? [];
         if (!rows.length) return null;
         return (
-          <div key={g}>
-            <h2 className="text-lg font-bold text-plum mb-2">{GROUP_TITLE[g] ?? KIND_LABEL[g]} <span className="chip ml-1">{rows.length}</span></h2>
-            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
-              {rows.map((l) => (
-                <div key={l.id} className={`card flex flex-col gap-2 ${g === "hq" ? "bg-plum text-white" : ""} ${!l.active ? "opacity-60" : ""}`}>
-                  <div className="flex justify-between items-start gap-2">
-                    <div><div className="font-serif font-bold text-lg">{l.name}</div><div className={`text-xs ${g === "hq" ? "text-plum-100" : "text-muted"}`}>{l.address}</div></div>
-                    <span className="chip font-mono">{l.code}</span>
+          <div key={g} className="card p-0 sm:p-0 overflow-hidden">
+            <h2 className="font-bold text-plum px-3.5 sm:px-4 py-2 bg-plum-50/60 border-b border-plum-100 flex items-center gap-2">{GROUP_TITLE[g] ?? KIND_LABEL[g]} <span className="chip bg-white">{rows.length}</span></h2>
+            <div className="divide-y divide-plum-50">
+              {rows.map((l) => {
+                const modNames = l.modules.map((m) => lookups.modules.find((x) => x.key === m)?.name ?? m);
+                return (
+                  <div key={l.id} className={`px-3.5 sm:px-4 py-2 flex flex-wrap md:flex-nowrap items-center gap-x-4 gap-y-1 ${!l.active ? "opacity-60" : ""}`}>
+                    <div className="min-w-0 flex-1 basis-56">
+                      <div className="flex items-center gap-2"><b className="truncate">{l.name}</b><span className="text-[10px] font-mono text-muted">{l.code}</span>{!l.active && <span className="chip text-[10px]">Inactive</span>}</div>
+                      <div className="text-xs text-muted truncate">{[l.meeting_note, l.address].filter(Boolean).join(" · ")}</div>
+                    </div>
+                    <span className="text-xs text-muted whitespace-nowrap" title={modNames.join(", ")}>{l.modules.length} of {lookups.modules.length} features</span>
+                    <span className="text-xs text-muted whitespace-nowrap w-20">{l.member_count} members</span>
+                    <div className="flex gap-1.5 ml-auto">
+                      {can(me, "manage", l.id) && <button className="btn-outline px-2.5 py-1" onClick={() => setMods(l)}>Features</button>}
+                      {can(me, "manage", l.id) && <button className="btn-outline px-2 py-1" aria-label={`Edit ${l.name}`} title="Edit details" onClick={() => setEdit(l)}><Pencil size={14} /></button>}
+                      <button className="btn-outline px-2 py-1" aria-label={`Copy JOIN link for ${l.name}`} title="Copy the JOIN link" onClick={() => copy(`${lookups.publicBaseUrl}/join/${l.code}`)}><Copy size={14} />JOIN</button>
+                    </div>
                   </div>
-                  {l.meeting_note && <div className="text-sm">{l.meeting_note}</div>}
-                  <div className="flex flex-wrap gap-1">{l.modules.map((m) => <span key={m} className="chip text-[10px]">{lookups.modules.find((x) => x.key === m)?.name ?? m}</span>)}</div>
-                  <div className={`text-xs ${g === "hq" ? "text-plum-100" : "text-muted"}`}>{l.member_count} members</div>
-                  <div className="flex flex-wrap gap-2 mt-auto">
-                    {can(me, "manage", l.id) && <button className={g === "hq" ? "btn-gold px-3 py-1" : "btn-outline px-3 py-1"} onClick={() => setMods(l)}>Modules</button>}
-                    {can(me, "manage", l.id) && <button className={g === "hq" ? "btn-gold px-3 py-1" : "btn-outline px-3 py-1"} onClick={() => setEdit(l)}><Pencil size={14} /></button>}
-                    <button className={g === "hq" ? "btn-gold px-3 py-1" : "btn-outline px-3 py-1"} title="Copy the JOIN link for posters and pinned messages" onClick={() => copy(`${lookups.publicBaseUrl}/join/${l.code}`)}><Copy size={14} />JOIN link</button>
-                  </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           </div>
         );
@@ -92,18 +97,18 @@ function ModulesEditor({ loc, onClose, onSaved }: { loc: Loc; onClose: () => voi
   const [on, setOn] = useState<Record<string, boolean>>(Object.fromEntries(lookups.modules.map((m) => [m.key, loc.modules.includes(m.key)])));
   const save = useMutation({ mutationFn: () => api(`/api/locations/${loc.id}/modules`, { method: "PUT", body: on }), onSuccess: onSaved });
   return (
-    <Modal title={`Modules for ${loc.name}`} onClose={onClose} wide>
+    <Modal title={`Features for ${loc.name}`} onClose={onClose} wide>
       <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
         {lookups.modules.map((m) => (
           <button key={m.key} type="button" onClick={() => setOn({ ...on, [m.key]: !on[m.key] })}
-            className={`text-left rounded-2xl border-2 p-4 flex items-center justify-between gap-3 ${on[m.key] ? "border-leaf bg-leaf-soft" : "border-plum-100"}`}>
+            className={`text-left rounded-xl border-2 p-3 flex items-center justify-between gap-3 ${on[m.key] ? "border-leaf bg-leaf-soft" : "border-plum-100"}`}>
             <div><div className="font-bold">{m.name}</div><div className="text-sm text-muted">{m.description}</div></div>
             <span className={`w-11 h-6 rounded-full relative shrink-0 ${on[m.key] ? "bg-leaf" : "bg-plum-100"}`}><span className={`absolute top-0.5 w-5 h-5 rounded-full bg-white transition-all ${on[m.key] ? "left-5" : "left-0.5"}`} /></span>
           </button>
         ))}
       </div>
       <ErrorNote error={save.error} />
-      <div className="flex justify-end mt-4"><button className="btn-primary" onClick={() => save.mutate()}>Save modules</button></div>
+      <div className="flex justify-end mt-4"><button className="btn-primary" onClick={() => save.mutate()}>Save features</button></div>
     </Modal>
   );
 }

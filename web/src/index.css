@@ -8,16 +8,16 @@ img, video { max-width: 100%; }
 h1, h2, h3, .font-serif { font-family: "Futura PT", "Century Gothic", Jost, "Trebuchet MS", sans-serif; }
 
 @layer components {
-  .card { @apply bg-white rounded-2xl shadow-card p-4 sm:p-5 min-w-0; }
-  .btn { @apply inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2 text-sm font-bold transition disabled:opacity-50 disabled:cursor-not-allowed; }
+  .card { @apply bg-white rounded-xl shadow-card p-3.5 sm:p-4 min-w-0; }
+  .btn { @apply inline-flex items-center justify-center gap-2 rounded-lg px-3.5 py-1.5 text-sm font-bold transition disabled:opacity-50 disabled:cursor-not-allowed; }
   .btn-primary { @apply btn bg-plum-500 text-white hover:bg-plum-600; }
   .btn-gold { @apply btn bg-gold text-plum hover:brightness-95; }
   .btn-green { @apply btn bg-leaf text-white hover:brightness-95; }
   .btn-outline { @apply btn bg-white text-plum-500 border-2 border-plum-100 hover:border-plum-500; }
   .btn-danger { @apply btn bg-white text-rose border-2 border-rose-soft hover:border-rose; }
-  .input { @apply w-full rounded-xl border-2 border-plum-100 bg-white px-3 py-2 text-sm focus:border-plum-500 focus:outline-none; }
-  .label { @apply block text-xs font-bold uppercase tracking-wider text-muted mb-1; }
+  .input { @apply w-full rounded-lg border-2 border-plum-100 bg-white px-2.5 py-1.5 text-sm focus:border-plum-500 focus:outline-none; }
+  .label { @apply block text-xs font-bold uppercase tracking-wider text-muted mb-0.5; }
   .chip { @apply inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-bold bg-plum-50 text-plum; }
-  .th { @apply text-left text-xs font-bold uppercase tracking-wider text-muted px-3 py-2 border-b border-plum-100; }
-  .td { @apply px-3 py-2.5 border-b border-plum-50 text-sm align-middle; }
+  .th { @apply text-left text-xs font-bold uppercase tracking-wider text-muted px-3 py-1.5 border-b border-plum-100; }
+  .td { @apply px-3 py-2 border-b border-plum-50 text-sm align-middle; }
 }

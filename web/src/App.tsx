@@ -57,7 +57,7 @@ function Shell() {
     <AppCtx.Provider value={{ me: me.data, lookups: lookups.data, location, setLocation }}>
       <div className="flex min-h-screen">
         <Sidebar />
-        <main className="flex-1 min-w-0 px-4 py-5 sm:p-6 lg:p-8 max-w-[1400px]">
+        <main className="flex-1 min-w-0 px-4 py-4 sm:p-5 lg:p-6 max-w-[1400px]">
           <MobileBar />
           <Routes>
             <Route path="/" element={<OverviewPage />} />
@@ -84,16 +84,20 @@ function Shell() {
 function NavItem({ to, icon, children }: { to: string; icon: ReactNode; children: ReactNode }) {
   return (
     <NavLink to={to} end={to === "/"}
-      className={({ isActive }) => `flex items-center gap-3 rounded-xl px-3 py-2.5 lg:py-2 text-[15px] ${isActive ? "bg-gold text-plum font-bold" : "text-plum-100 hover:bg-plum-600"}`}>
+      className={({ isActive }) => `flex items-center gap-2.5 rounded-lg px-3 py-2 lg:py-1.5 text-sm ${isActive ? "bg-gold text-plum font-bold" : "text-plum-100 hover:bg-plum-600"}`}>
       {icon}{children}
     </NavLink>
   );
 }
 
+function NavGroup({ children }: { children: ReactNode }) {
+  return <div className="text-[10px] uppercase tracking-widest text-plum-100/70 mt-3 mb-0.5 px-3">{children}</div>;
+}
+
 /** Desktop: a fixed side menu. Phones and tablets: hidden, opened from the top bar. */
 function Sidebar() {
   return (
-    <aside className="hidden lg:flex w-64 shrink-0 bg-plum text-white flex-col gap-1 p-4 sticky top-0 h-screen overflow-y-auto">
+    <aside className="hidden lg:flex w-56 shrink-0 bg-plum text-white flex-col gap-0.5 p-3 sticky top-0 h-screen overflow-y-auto">
       <MenuContent />
     </aside>
   );
@@ -113,7 +117,7 @@ function MobileBar() {
   }, [open]);
   return (
     <>
-      <header className="lg:hidden sticky top-0 z-40 -mx-4 sm:-mx-6 -mt-5 sm:-mt-6 mb-4 bg-plum text-white flex items-center justify-between px-4 h-14 shadow-card">
+      <header className="lg:hidden sticky top-0 z-40 -mx-4 sm:-mx-5 -mt-4 sm:-mt-5 mb-4 bg-plum text-white flex items-center justify-between px-4 h-14 shadow-card">
         <div className="flex items-center gap-2">
           <img src="/logo-light.png" alt="Jesus, the Light of the World" className="h-10 w-auto" />
           <span className="font-serif font-bold">AFM Connect</span>
@@ -141,35 +145,41 @@ function MenuContent() {
   const logout = async () => { await api("/auth/logout", { method: "POST" }); window.location.href = "/login"; };
   return (
     <>
-      <div className="mb-4 px-1">
-        <img src="/logo-light.png" alt="Jesus, the Light of the World" className="w-44 h-auto mb-2" />
-        <div className="font-serif font-bold text-lg leading-tight">AFM Connect<div className="text-xs font-sans font-normal text-plum-100">Apostolic Faith Mission UK</div></div>
+      <div className="mb-3 px-1">
+        <img src="/logo-light.png" alt="Jesus, the Light of the World" className="w-32 h-auto mb-1" />
+        <div className="font-serif font-bold leading-tight">AFM Connect<div className="text-[11px] font-sans font-normal text-plum-100">Apostolic Faith Mission UK</div></div>
       </div>
-      <label className="block bg-plum-600 rounded-xl px-3 py-2 mb-3">
+      <label className="block bg-plum-600 rounded-lg px-3 py-1.5 mb-2">
         <span className="block text-[10px] uppercase tracking-widest text-plum-100">Showing</span>
         <select className="w-full bg-transparent font-bold text-sm focus:outline-none" value={location ?? ""} onChange={(e) => setLocation(e.target.value || null)}>
           <option className="text-ink" value="">{me.is_national_admin ? "All locations" : "All my locations"}</option>
           {mine.map((l) => <option className="text-ink" key={l.id} value={l.id}>{l.name}</option>)}
         </select>
       </label>
-      <NavItem to="/" icon={<Home size={18} />}>Overview</NavItem>
-      <NavItem to="/schedule" icon={<CalendarDays size={18} />}>Schedule</NavItem>
-      <NavItem to="/posts" icon={<Megaphone size={18} />}>Posts</NavItem>
-      <NavItem to="/sermons" icon={<Film size={18} />}>Sermon clips</NavItem>
-      <NavItem to="/memory-verse" icon={<BookOpen size={18} />}>Memory verse</NavItem>
-      <NavItem to="/outbox" icon={<Inbox size={18} />}>Outbox</NavItem>
-      {seesMembers && <NavItem to="/members" icon={<Users size={18} />}>Members</NavItem>}
-      {seesMembers && <NavItem to="/prayer" icon={<HandHeart size={18} />}>Prayer requests</NavItem>}
-      {manages && (
+      <NavItem to="/" icon={<Home size={17} />}>Overview</NavItem>
+      <NavItem to="/schedule" icon={<CalendarDays size={17} />}>Schedule</NavItem>
+      <NavGroup>Share</NavGroup>
+      <NavItem to="/posts" icon={<Megaphone size={17} />}>Posts</NavItem>
+      <NavItem to="/sermons" icon={<Film size={17} />}>Sermon clips</NavItem>
+      <NavItem to="/memory-verse" icon={<BookOpen size={17} />}>Memory verse</NavItem>
+      <NavItem to="/outbox" icon={<Inbox size={17} />}>Outbox</NavItem>
+      {seesMembers && (
         <>
-          <div className="text-[10px] uppercase tracking-widest text-plum-100/70 mt-4 mb-1 px-3">Admin</div>
-          <NavItem to="/locations" icon={<MapPin size={18} />}>Locations & modules</NavItem>
-          <NavItem to="/connections" icon={<Plug size={18} />}>Connections</NavItem>
-          {me.is_national_admin && <NavItem to="/staff" icon={<UserCog size={18} />}>Staff & roles</NavItem>}
-          {me.is_national_admin && <NavItem to="/settings" icon={<Settings size={18} />}>Settings</NavItem>}
+          <NavGroup>People</NavGroup>
+          <NavItem to="/members" icon={<Users size={17} />}>Members</NavItem>
+          <NavItem to="/prayer" icon={<HandHeart size={17} />}>Prayer requests</NavItem>
         </>
       )}
-      <div className="mt-auto pt-4 border-t border-plum-600">
+      {manages && (
+        <>
+          <NavGroup>Admin</NavGroup>
+          <NavItem to="/connections" icon={<Plug size={17} />}>Connections</NavItem>
+          <NavItem to="/locations" icon={<MapPin size={17} />}>Locations</NavItem>
+          {me.is_national_admin && <NavItem to="/staff" icon={<UserCog size={17} />}>Staff & roles</NavItem>}
+          {me.is_national_admin && <NavItem to="/settings" icon={<Settings size={17} />}>Settings</NavItem>}
+        </>
+      )}
+      <div className="mt-auto pt-3 border-t border-plum-600">
         <div className="text-sm font-bold truncate">{me.name ?? me.email}</div>
         <div className="text-xs text-plum-100 truncate mb-2">{me.is_national_admin ? "National admin" : roleSummary(me, lookups)}</div>
         <button onClick={logout} className="flex items-center gap-2 text-sm text-plum-100 hover:text-white"><LogOut size={16} />Sign out</button>
