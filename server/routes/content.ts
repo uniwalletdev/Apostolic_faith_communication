@@ -249,13 +249,20 @@ export function contentRoutes(app: FastifyInstance, deps: Deps) {
     return (await db.query(`select * from memory_verses order by week_of desc, series limit 120`)).rows;
   });
 
+  /** Cancels every still-waiting post of a verse (one per chosen day). */
+  const cancelVersePosts = (verseId: string) =>
+    db.query(`update posts set status = 'cancelled' where source = 'memory_verse' and source_ref = $1 and status = 'scheduled'`, [verseId]);
+
   /** This week's verse for each age group, with that group's settings. */
   app.get("/api/verses/this-week", async (req) => {
     user(req);
     const settings = await verseSettings();
     const week = weekOf(new Date());
     const rows = (await db.query(
-      `select v.*, p.publish_at, p.status as post_status from memory_verses v left join posts p on p.id = v.post_id where v.week_of = $1`, [week],
+      `select v.*, p.publish_at, p.status as post_status,
+              coalesce((select json_agg(x.publish_at order by x.publish_at) from posts x
+                         where x.source = 'memory_verse' and x.source_ref = v.id::text and x.status in ('scheduled','publishing','published','partly_failed')), '[]') as send_times
+         from memory_verses v left join posts p on p.id = v.post_id where v.week_of = $1`, [week],
     )).rows;
     return {
       week, check_every_hours: settings.check_every_hours,
@@ -308,7 +315,7 @@ export function contentRoutes(app: FastifyInstance, deps: Deps) {
     const u = await requireHq(req, "approve");
     const v = await rowOr404(deps, `select post_id, status from memory_verses where id = $1`, [id], "Verse");
     const b = z.object({ channels: channelList.optional() }).parse(req.body ?? {});
-    if (v.post_id && v.status === "approved") await db.query(`update posts set status = 'cancelled' where id = $1 and status = 'scheduled'`, [v.post_id]);
+    if (v.status === "approved") await cancelVersePosts(id);
     const r = await scheduleVerse(db, id, { userId: u.id, settings: await verseSettings(), publishAt: new Date(), channels: b.channels });
     const result = await publishPost(deps, r.postId);
     await db.query(`update memory_verses set status = 'posted' where id = $1 and $2 <> 'failed'`, [id, result]);
@@ -321,7 +328,7 @@ export function contentRoutes(app: FastifyInstance, deps: Deps) {
     const id = uuid.parse(req.params.id);
     const u = await requireHq(req, "approve");
     const v = await rowOr404(deps, `select post_id from memory_verses where id = $1`, [id], "Verse");
-    if (v.post_id) await db.query(`update posts set status = 'cancelled' where id = $1 and status = 'scheduled'`, [v.post_id]);
+    if (v.post_id) await cancelVersePosts(id);
     await db.query(`update memory_verses set status='rejected', post_id = null where id=$1`, [id]);
     await audit(deps, u, "reject", "memory_verse", id);
     return { ok: true };

@@ -1,15 +1,17 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { BookOpen, Check, Download, RefreshCw, Send, X } from "lucide-react";
 import { useState } from "react";
+import { Link } from "react-router-dom";
 import { api } from "../api";
 import { Empty, ErrorNote, Field, fmtDate, fmtDateTime, Page, Status } from "../ui";
+import { describeDays } from "../days";
 
-interface Verse { id: string; week_of: string; series: string; reference: string; verse_text: string; lesson_title: string | null; source_url: string | null; status: string; image_id: string | null; publish_at?: string | null }
-interface Group { key: string; name: string; ages: string; enabled: boolean; theme: string; channels: string[]; post_weekday: number; post_time: string; auto_approve: boolean; verse: Verse | null }
+interface Verse { id: string; week_of: string; series: string; reference: string; verse_text: string; lesson_title: string | null; source_url: string | null; status: string; image_id: string | null; publish_at?: string | null; send_times?: string[] }
+interface Group { key: string; name: string; ages: string; enabled: boolean; theme: string; channels: string[]; post_weekday: number; post_days?: number[]; post_time: string; auto_approve: boolean; verse: Verse | null }
 interface ThisWeek { week: string; check_every_hours: number; last_checked: string | null; groups: Group[]; other: Verse[] }
 interface ImportResult { group: string; status: string; reference?: string; detail?: string }
 
-const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+const CHANNEL_NAME: Record<string, string> = { whatsapp: "WhatsApp", facebook: "Facebook", instagram: "Instagram", website: "Website", telegram: "Telegram", email: "Email", youtube: "YouTube", tiktok: "TikTok", x: "X" };
 const THEME_BG: Record<string, string> = { adults: "bg-plum", youth: "bg-[#0B8A8F]", juniors: "bg-[#2D7FE0]", children: "bg-gold" };
 const RESULT_TEXT: Record<string, string> = {
   imported: "new verse, waiting for approval", scheduled: "new verse, scheduled automatically", already_have: "already have this week's verse",
@@ -69,11 +71,11 @@ export default function VersePage() {
                   </div>
                   <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
                     <Status value={g.verse.status} />
-                    {g.verse.status === "approved" && g.verse.publish_at && <span>goes out {fmtDateTime(g.verse.publish_at)}</span>}
-                    {g.verse.status === "suggested" && <span>{g.auto_approve ? "auto-approve is on" : `will go out ${DAYS[g.post_weekday]} ${g.post_time} once approved`}</span>}
+                    {g.verse.status === "approved" && (g.verse.send_times?.length ? <span>goes out {g.verse.send_times.map((t) => fmtDateTime(t)).join(" · ")}</span> : g.verse.publish_at && <span>goes out {fmtDateTime(g.verse.publish_at)}</span>)}
+                    {g.verse.status === "suggested" && <span>{g.auto_approve ? "sends without approval" : "waiting for approval"}</span>}
                     {g.verse.source_url && <a className="text-plum-500 font-bold" href={g.verse.source_url} target="_blank" rel="noreferrer">{g.verse.lesson_title ?? "lesson"}</a>}
                   </div>
-                  <div className="text-xs text-muted">To: {g.channels.join(", ")}</div>
+                  <div className="text-xs text-muted">{describeDays(g.post_days ?? [g.post_weekday])} at {g.post_time} · to {g.channels.map((c) => CHANNEL_NAME[c] ?? c).join(", ")} · <Link className="text-plum-500 font-bold" to="/settings">change</Link></div>
                   <div className="flex flex-wrap gap-2 mt-auto">
                     {["suggested", "rejected"].includes(g.verse.status) && <button className="btn-green px-3 py-1" onClick={() => approve.mutate(g.verse!.id)}><Check size={14} />Approve</button>}
                     <button className="btn-outline px-3 py-1" title="Send it now to this group's channels (for testing)" onClick={() => confirm(`Send the ${g.name} verse now to ${g.channels.join(", ")}?`) && postNow.mutate(g.verse!.id)} disabled={postNow.isPending}><Send size={14} />Post now</button>
@@ -105,6 +107,7 @@ export default function VersePage() {
               <tr key={v.id}><td className="td w-36">{fmtDate(v.week_of)}</td><td className="td">{v.series}</td><td className="td font-bold">{v.reference}</td><td className="td"><Status value={v.status} /></td></tr>
             ))}
           </tbody></table>
+          {history.data && !history.data.some((v) => v.week_of.slice(0, 10) !== w?.week) && <Empty>Earlier weeks' verses will be listed here.</Empty>}
         </div>
       </div>
     </Page>

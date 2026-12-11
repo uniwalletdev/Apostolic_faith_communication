@@ -1,7 +1,8 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createPool, migrate, type Db } from "../server/db.js";
 import { seed } from "../server/seed.js";
-import { DEFAULT_GROUPS, importThisWeek, normaliseVerseSettings, parseThisWeek, verseMessage } from "../server/modules/sundaySchool.js";
+import { DEFAULT_GROUPS, describeDays, importThisWeek, normaliseVerseSettings, parseThisWeek, scheduleVerse, verseMessage } from "../server/modules/sundaySchool.js";
+import { verseSendTimes } from "../server/modules/memoryVerse.js";
 
 const TEST_DB = process.env.TEST_DATABASE_URL ?? "postgres://postgres@localhost:5433/afm_connect_test";
 
@@ -66,6 +67,26 @@ describe("Sunday School page", () => {
   });
 });
 
+describe("memory verse days", () => {
+  it("keeps older one-day settings and cleans chosen days", () => {
+    const s = normaliseVerseSettings({ groups: [{ key: "bible_study", post_weekday: 3 }, { key: "answer", post_days: [5, 1, 1, 9, 3] }] });
+    expect(s.groups.find((g) => g.key === "bible_study")!.post_days).toEqual([3]);
+    expect(s.groups.find((g) => g.key === "answer")!.post_days).toEqual([1, 3, 5]);
+  });
+  it("describes days in plain words", () => {
+    expect(describeDays([0, 1, 2, 3, 4, 5, 6])).toBe("Every day");
+    expect(describeDays([5, 4, 3, 2, 1])).toBe("Weekdays");
+    expect(describeDays([1])).toBe("Mondays");
+    expect(describeDays([5, 1, 3])).toBe("Mon, Wed and Fri");
+  });
+  it("sends on each chosen day still ahead this week, or once now if all have passed", () => {
+    const wed = new Date("2026-12-09T10:00:00Z");
+    expect(verseSendTimes("2026-12-07", [1, 3, 5], "07:00", wed).map((d) => d.toISOString())).toEqual(["2026-12-11T07:00:00.000Z"]);
+    expect(verseSendTimes("2026-12-07", [0, 1, 2, 3, 4, 5, 6], "18:00", wed)).toHaveLength(5); // Wed–Sun
+    expect(verseSendTimes("2026-12-07", [1], "07:00", wed)).toEqual([wed]);
+  });
+});
+
 describe("importing memory verses for every age group", () => {
   let db: Db;
   beforeAll(async () => {
@@ -104,5 +125,15 @@ describe("importing memory verses for every age group", () => {
     const res = await importThisWeek(db, { pageUrl: "https://apostolicfaith.org.uk/sunday-school/", feedUrl: "https://feed", settings, fetch: fakeFetch, now });
     expect(res.every((r) => r.status === "already_have")).toBe(true);
     expect((await db.query(`select count(*)::int n from memory_verses`)).rows[0].n).toBe(5);
+  });
+
+  it("schedules one post per chosen day: the verse first, then reminders", async () => {
+    const daily = normaliseVerseSettings({ groups: [{ key: "bible_study", post_days: [0, 1, 2, 3, 4, 5, 6], post_time: "18:00" }] });
+    const v = (await db.query(`select id from memory_verses where series = 'Bible Study'`)).rows[0];
+    const r = await scheduleVerse(db, v.id, { userId: null, settings: daily, now });
+    expect(r.postIds).toHaveLength(5); // Wednesday to Sunday
+    const posts = (await db.query(`select title, body from posts where source = 'memory_verse' and source_ref = $1 order by publish_at`, [v.id])).rows;
+    expect(posts[0].title).toBe("Memory verse: Romans 12:1");
+    expect(posts.slice(1).every((p) => p.title.startsWith("Memory verse reminder"))).toBe(true);
   });
 });

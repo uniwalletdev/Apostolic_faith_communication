@@ -161,11 +161,12 @@ export function adminRoutes(app: FastifyInstance, deps: Deps) {
     const upcoming = events.flatMap((e) => occurrences(e, now, in7, 30).map((o) => ({ event_id: e.id, title: e.title, location_id: e.location_id, start: o.start, channels: e.channels })))
       .sort((a, b) => a.start.getTime() - b.start.getTime()).slice(0, 8);
     const verse = (await db.query(`select id, reference, verse_text, status, week_of, image_id from memory_verses order by week_of desc, created_at desc limit 1`)).rows[0] ?? null;
+    const versesToApprove = (await db.query(`select count(*)::int as n from memory_verses where status = 'suggested' and week_of = (select max(week_of) from memory_verses)`)).rows[0].n;
     const recent = (await q(`select id, title, status, publish_at, channels, source from posts where {scope} order by coalesce(publish_at, created_at) desc limit 6`)).rows;
     return {
       members: { total: mem.length, active: mem.filter((m) => isWindowOpen(m.last_inbound_at)).length, newThisWeek: mem.filter((m) => m.consent_at && new Date(m.consent_at).getTime() > weekAgo).length },
       pendingApprovals: pending, manualTasks: manual, failedDeliveries: failed, newPrayerRequests: prayers,
-      upcoming, verse, recent,
+      upcoming, verse, versesToApprove, recent,
     };
   });
 

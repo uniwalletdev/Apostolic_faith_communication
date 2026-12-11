@@ -3,8 +3,8 @@ import { useEffect, useState } from "react";
 import { api } from "../api";
 import { Checkboxes, ErrorNote, Field, fmtDateTime, Page } from "../ui";
 import { POST_CHANNELS } from "./Posts";
+import { DayPicker } from "../days";
 
-const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 
 export default function SettingsPage() {
   const verse = useQuery({ queryKey: ["setting", "memory_verse"], queryFn: () => api<any>("/api/settings/memory_verse") });
@@ -27,29 +27,31 @@ export default function SettingsPage() {
         {v && (
           <div className="card flex flex-col gap-3 xl:col-span-2">
             <h3 className="font-bold text-lg text-plum">Memory verse by age group</h3>
-            <p className="text-sm text-muted">Each group's Key Verse comes from this week's Sunday School lesson on apostolicfaith.org.uk. Turn on <b>Auto</b> to schedule it without waiting for approval (useful for testing).</p>
+            <p className="text-sm text-muted">Each group's Key Verse comes from this week's Sunday School lesson on apostolicfaith.org.uk. Choose the days each verse goes out: once a week, weekdays, every day or any days you pick. The first post introduces the verse; the others are short reminders. Turn on <b>Auto</b> to schedule it without waiting for approval.</p>
             <Field label="Check the website every (hours)"><input className="input w-32" type="number" min={1} max={168} value={v.check_every_hours} onChange={(e) => setV({ ...v, check_every_hours: Number(e.target.value) })} /></Field>
-            <div className="overflow-x-auto">
-              <table className="w-full">
-                <thead><tr><th className="th">On</th><th className="th">Age group</th><th className="th">Post on</th><th className="th">At</th><th className="th">Auto</th><th className="th">Who (WhatsApp)</th><th className="th">Channels</th></tr></thead>
-                <tbody>
-                  {v.groups.map((g: any, i: number) => {
-                    const upd = (patch: any) => setV({ ...v, groups: v.groups.map((x: any, j: number) => (j === i ? { ...x, ...patch } : x)) });
-                    return (
-                      <tr key={g.key} className={g.enabled ? "" : "opacity-60"}>
-                        <td className="td"><input type="checkbox" checked={g.enabled} onChange={(e) => upd({ enabled: e.target.checked })} aria-label={`${g.name} on`} /></td>
-                        <td className="td"><b>{g.name}</b><div className="text-xs text-muted">{g.ages}</div></td>
-                        <td className="td"><select className="input min-w-[130px]" value={g.post_weekday} onChange={(e) => upd({ post_weekday: Number(e.target.value) })}>{DAYS.map((d, k) => <option key={d} value={k}>{d}</option>)}</select></td>
-                        <td className="td"><input className="input min-w-[120px]" type="time" value={g.post_time} onChange={(e) => upd({ post_time: e.target.value })} /></td>
-                        <td className="td"><input type="checkbox" checked={g.auto_approve} onChange={(e) => upd({ auto_approve: e.target.checked })} aria-label={`${g.name} auto-approve`} /></td>
-                        <td className="td"><select className="input min-w-[160px]" value={g.lists[0] ?? "everyone"} onChange={(e) => upd({ lists: [e.target.value] })}>
-                          {["everyone", "sunday_school", "youth", "workers", "women", "men", "choir", "young_at_heart", "welfare"].map((k) => <option key={k} value={k}>{k.replace(/_/g, " ")}</option>)}</select></td>
-                        <td className="td min-w-[320px]"><Checkboxes options={POST_CHANNELS} value={g.channels} onChange={(c) => upd({ channels: c })} /></td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+              {v.groups.map((g: any, i: number) => {
+                const upd = (patch: any) => setV({ ...v, groups: v.groups.map((x: any, j: number) => (j === i ? { ...x, ...patch } : x)) });
+                return (
+                  <div key={g.key} className={`rounded-xl border border-plum-100 p-3 flex flex-col gap-3 ${g.enabled ? "" : "opacity-60"}`}>
+                    <label className="flex items-center gap-2 cursor-pointer">
+                      <input type="checkbox" checked={g.enabled} onChange={(e) => upd({ enabled: e.target.checked })} />
+                      <b className="text-plum">{g.name}</b><span className="text-xs text-muted">{g.ages}</span>
+                      {!g.enabled && <span className="chip text-[10px] ml-auto">Off</span>}
+                    </label>
+                    <div className="flex flex-wrap items-end gap-3">
+                      <div><span className="label">Post on</span><DayPicker value={g.post_days ?? [g.post_weekday]} onChange={(d) => upd({ post_days: d, post_weekday: d[0] })} /></div>
+                      <Field label="At (UK time)"><input className="input w-32" type="time" value={g.post_time} onChange={(e) => upd({ post_time: e.target.value })} /></Field>
+                    </div>
+                    <div className="flex flex-wrap items-end gap-3">
+                      <Field label="Who (WhatsApp list)"><select className="input min-w-[160px]" value={g.lists[0] ?? "everyone"} onChange={(e) => upd({ lists: [e.target.value] })}>
+                        {["everyone", "sunday_school", "youth", "workers", "women", "men", "choir", "young_at_heart", "welfare"].map((k) => <option key={k} value={k}>{k.replace(/_/g, " ")}</option>)}</select></Field>
+                      <label className="flex items-center gap-2 text-sm pb-2.5"><input type="checkbox" checked={g.auto_approve} onChange={(e) => upd({ auto_approve: e.target.checked })} />Send without waiting for approval</label>
+                    </div>
+                    <div><span className="label">Channels</span><Checkboxes options={POST_CHANNELS} value={g.channels} onChange={(c) => upd({ channels: c })} /></div>
+                  </div>
+                );
+              })}
             </div>
             <p className="text-xs text-muted">Elementary (2–5) and Primary Pals share a lesson, as do Search Junior and Senior, so one of each pair is off by default to avoid posting the same verse twice.</p>
             <ErrorNote error={saveV.error} />

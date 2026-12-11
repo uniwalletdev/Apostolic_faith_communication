@@ -67,3 +67,12 @@ export function verseSendTime(week: string, weekday: number, time: string, now =
   const at = fromWallTime(d.getUTCFullYear(), d.getUTCMonth() + 1, d.getUTCDate(), h, m, "Europe/London");
   return at < now ? now : at;
 }
+
+/** Send times for each chosen day still ahead in the week (Monday first). If all have passed, send once now. */
+export function verseSendTimes(week: string, days: number[], time: string, now = new Date()): Date[] {
+  const order = (d: number) => (d + 6) % 7;
+  const ahead = [...days].sort((a, b) => order(a) - order(b))
+    .map((d) => verseSendTime(week, d, time, new Date(0)))
+    .filter((t) => t >= now);
+  return ahead.length ? ahead : [now];
+}
