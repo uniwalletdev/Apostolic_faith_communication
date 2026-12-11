@@ -142,7 +142,7 @@ function MenuContent() {
   const mine = me.is_national_admin ? lookups.locations : lookups.locations.filter((l) => me.roles.some((r) => r.location_id === l.id));
   const seesMembers = me.is_national_admin || me.roles.some((r) => r.role !== "media");
   const manages = me.is_national_admin || me.roles.some((r) => r.role === "location_admin");
-  const logout = async () => { await api("/auth/logout", { method: "POST" }); window.location.href = "/login"; };
+  const logout = async () => { await api("/auth/logout", { method: "POST" }); window.location.href = "/login?signedout=1"; };
   return (
     <>
       <div className="mb-3 px-1">
