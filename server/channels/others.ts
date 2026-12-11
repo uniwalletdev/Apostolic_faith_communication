@@ -75,17 +75,3 @@ export const email: ChannelPlugin = {
     return `Signed in to ${c.host} as ${c.username || c.from}`;
   },
 };
-
-/** Channels whose automatic posting needs a platform review first. Until then a volunteer posts the ready content. */
-function assisted(key: "youtube" | "tiktok" | "x", label: string, why: string): ChannelPlugin {
-  return {
-    key, label, howToConnect: why, configFields: [], secretFields: [],
-    async publish() {
-      return { status: "manual", detail: `Ready for a volunteer to post on ${label}: copy the caption and download the ${key === "x" ? "image" : "video or image"} from the Outbox.` };
-    },
-  };
-}
-
-export const youtube = assisted("youtube", "YouTube", "Automatic YouTube uploads need Google to review the church's app. Until then, AFM Connect prepares the post and a volunteer uploads it.");
-export const tiktok = assisted("tiktok", "TikTok", "Automatic TikTok posting needs TikTok to audit the church's app. Until then, AFM Connect prepares the post and a volunteer publishes it.");
-export const x = assisted("x", "X (Twitter)", "Posting to X automatically needs a paid API plan. AFM Connect prepares the post for a volunteer.");

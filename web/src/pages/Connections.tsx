@@ -7,7 +7,7 @@ import { useApp, useEditableLocations } from "../App";
 import { copy, ErrorNote, Field, fmtDateTime, Modal, Page, Status } from "../ui";
 
 interface Conn { id: string; location_id: string | null; channel: string; label: string | null; config: Record<string, string>; secrets: Record<string, string>; status: string; last_checked_at: string | null; last_error: string | null }
-interface Options { meta: boolean; whatsapp: boolean; metaAppId: string | null; whatsappConfigId: string | null; apiVersion: string; setup: { facebookRedirect: string; appDomain: string } }
+interface Options { meta: boolean; whatsapp: boolean; youtube?: boolean; tiktok?: boolean; x?: boolean; metaAppId: string | null; whatsappConfigId: string | null; apiVersion: string; setup: { facebookRedirect: string; appDomain: string; youtubeRedirect?: string; tiktokRedirect?: string; xRedirect?: string } }
 
 /** How each platform looks and what it is for, in plain words. */
 const LOOK: Record<string, { icon: ReactNode; bg: string; what: string }> = {
@@ -17,9 +17,9 @@ const LOOK: Record<string, { icon: ReactNode; bg: string; what: string }> = {
   website: { icon: <Globe size={20} />, bg: "bg-plum", what: "News and events published on the church website." },
   telegram: { icon: <Send size={20} />, bg: "bg-[#229ED9]", what: "Posts to the church Telegram channel." },
   email: { icon: <Mail size={20} />, bg: "bg-gold text-plum", what: "Emails the newsletter or announcements to a mailing list." },
-  youtube: { icon: <Youtube size={20} />, bg: "bg-[#FF0000]", what: "" },
-  tiktok: { icon: <Music2 size={20} />, bg: "bg-ink", what: "" },
-  x: { icon: <Twitter size={20} />, bg: "bg-ink", what: "" },
+  youtube: { icon: <Youtube size={20} />, bg: "bg-[#FF0000]", what: "Sermon clips uploaded as YouTube Shorts on the church channel." },
+  tiktok: { icon: <Music2 size={20} />, bg: "bg-ink", what: "Sermon clips sent to the church TikTok account, ready to post." },
+  x: { icon: <Twitter size={20} />, bg: "bg-ink", what: "Announcements and events posted on the church X account." },
 };
 
 export default function ConnectionsPage() {
@@ -99,6 +99,7 @@ export default function ConnectionsPage() {
       {wizard === "whatsapp" && <WhatsAppWizard scope={scope} options={options.data} onClose={() => setWizard(null)} onDone={done} onManual={() => { setWizard(null); setManual(lookups.channels.find((c) => c.key === "whatsapp")!); }} />}
       {wizard === "website" && <WebsiteWizard scope={scope} onClose={() => setWizard(null)} onManual={() => { setWizard(null); setManual(lookups.channels.find((c) => c.key === "website")!); }} />}
       {wizard === "telegram" && <TelegramWizard scope={scope} onClose={() => setWizard(null)} onDone={done} />}
+      {(wizard === "youtube" || wizard === "tiktok" || wizard === "x") && <SocialWizard provider={wizard} scope={scope} options={options.data} onClose={() => setWizard(null)} />}
       {wizard === "email" && <EmailWizard scope={scope} onClose={() => setWizard(null)} onDone={done} />}
       {pick && <PickPage id={pick} onClose={() => setParams({}, { replace: true })} onDone={(t) => { setParams({}, { replace: true }); done(t); }} />}
       {manual && <ManualForm channel={manual} scope={scope} existing={inScope(manual.key)} onClose={() => setManual(null)} onSaved={() => done(`${manual.label} details saved.`)} />}
@@ -364,6 +365,67 @@ function EmailWizard({ scope, onClose, onDone }: { scope: string | null; onClose
         <ErrorNote error={save.error} />
         <button className="btn-primary py-3" disabled={save.isPending}>{save.isPending ? <Spinner /> : <Mail size={18} />}Connect and test</button>
       </form>
+    </Modal>
+  );
+}
+
+// ---------------------------------------------------------------- YouTube, TikTok, X
+
+const SOCIAL_HELP = {
+  youtube: {
+    name: "YouTube", account: "the Google account that owns the church YouTube channel",
+    after: "Approved sermon clips are uploaded as Shorts. Until Google verifies the church's app, uploads stay private: open YouTube Studio and switch them to Public.",
+    setup: { console: "https://console.cloud.google.com/apis/credentials", consoleName: "Google Cloud › Credentials", vars: "GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET",
+      steps: "Turn on the YouTube Data API v3, create an OAuth client of type Web application and add the redirect address below." },
+  },
+  tiktok: {
+    name: "TikTok", account: "the church TikTok account",
+    after: "Approved sermon clips arrive in the TikTok app's inbox. Tap the notification, add a sound if you like, and press Post. (Fully automatic posting needs TikTok's app audit.)",
+    setup: { console: "https://developers.tiktok.com/apps/", consoleName: "TikTok for Developers › Manage apps", vars: "TIKTOK_CLIENT_KEY and TIKTOK_CLIENT_SECRET",
+      steps: "Create an app, add Login Kit and Content Posting API, and add the redirect address below." },
+  },
+  x: {
+    name: "X", account: "the church X account",
+    after: "Posts go out with their picture. X's free plan allows a limited number of posts each month.",
+    setup: { console: "https://developer.x.com/en/portal/dashboard", consoleName: "X Developer Portal", vars: "X_CLIENT_ID and X_CLIENT_SECRET",
+      steps: "In the app's User authentication settings choose OAuth 2.0, type Web App, permissions Read and write, and add the redirect address below." },
+  },
+} as const;
+
+function SocialWizard({ provider, scope, options, onClose }: { provider: "youtube" | "tiktok" | "x"; scope: string | null; options?: Options; onClose: () => void }) {
+  const h = SOCIAL_HELP[provider];
+  const ready = !!options?.[provider];
+  const redirect = options?.setup[`${provider}Redirect` as const] ?? "";
+  const start = useMutation({
+    mutationFn: () => api<{ url: string }>(`/api/connect/${provider}/start`, { body: { location_id: scope } }),
+    onSuccess: (r) => { window.location.href = r.url; },
+  });
+  return (
+    <Modal title={`Connect ${h.name}`} onClose={onClose}>
+      <div className="flex flex-col gap-4">
+        {ready ? (
+          <>
+            <Steps>
+              <Step n={1} title={`Sign in to ${h.account}`}>You'll go to {h.name}, sign in and press Allow. Nothing is posted yet.</Step>
+              <Step n={2} title="Come back here">AFM Connect remembers the account and checks it works.</Step>
+            </Steps>
+            <p className="text-sm bg-plum-50 rounded-xl p-3">{h.after}</p>
+            <ErrorNote error={start.error} />
+            <button className="btn-primary py-3" onClick={() => start.mutate()} disabled={start.isPending}>{start.isPending ? <Spinner /> : <ExternalLink size={16} />}Continue to {h.name}</button>
+          </>
+        ) : (
+          <>
+            <p className="text-sm">One-click {h.name} isn't switched on for this installation yet. Whoever installed AFM Connect does this once:</p>
+            <Steps>
+              <Step n={1} title={`Open ${h.setup.consoleName}`}><a className="btn-outline self-start px-3 py-1.5" href={h.setup.console} target="_blank" rel="noreferrer"><ExternalLink size={14} />Open</a></Step>
+              <Step n={2} title="Create the app">{h.setup.steps}
+                <span className="flex flex-wrap items-center gap-2"><code className="text-xs break-all bg-plum-50 rounded px-2 py-1">{redirect}</code><button className="text-plum-500 underline text-xs" onClick={() => copy(redirect)}>copy</button></span></Step>
+              <Step n={3} title="Add two variables in Railway">Set <code>{h.setup.vars}</code> on the app service, then redeploy. This button then works for every location.</Step>
+            </Steps>
+            <p className="text-xs text-muted">Until then, posts for {h.name} wait in the Outbox for a volunteer to put up by hand.</p>
+          </>
+        )}
+      </div>
     </Modal>
   );
 }

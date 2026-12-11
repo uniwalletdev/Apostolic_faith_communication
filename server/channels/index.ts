@@ -1,6 +1,7 @@
 import type { Channel } from "../lib/format.js";
 import { facebook, instagram } from "./meta.js";
-import { email, telegram, tiktok, x, youtube } from "./others.js";
+import { email, telegram } from "./others.js";
+import { tiktok, x, youtube } from "./social.js";
 import type { ChannelPlugin } from "./types.js";
 import { whatsapp } from "./whatsapp.js";
 import { website } from "./wordpress.js";
