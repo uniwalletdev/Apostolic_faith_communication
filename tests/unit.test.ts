@@ -1,3 +1,4 @@
+import { lookupNumber } from "../server/channels/whatsapp.js";
 import { describe, expect, it } from "vitest";
 import { decryptJson, encryptJson, mask } from "../server/lib/crypto.js";
 import { caption, toHtml } from "../server/lib/format.js";
@@ -147,5 +148,27 @@ describe("memory verse", () => {
     const svg = verseCardSvg({ verse: "Thanks be to God, which giveth us the victory", reference: "1 Corinthians 15:57" });
     expect(svg).toContain("1 Corinthians 15:57");
     expect(svg).toContain("MEMORY VERSE");
+  });
+});
+
+describe("WhatsApp number lookup", () => {
+  const G = "https://graph.facebook.com/v21.0";
+  const meta: typeof fetch = async (input) => {
+    const p = new URL(String(input)).pathname.replace(/^\/v[\d.]+/, "");
+    if (p === "/777") return Response.json({ display_phone_number: "+44 7868 630451", verified_name: "AFM UK" });
+    if (p === "/555/phone_numbers") return Response.json({ data: [{ id: "777", display_phone_number: "+44 7868 630451", verified_name: "AFM UK" }] });
+    return Response.json({ error: { message: "(#100) Tried accessing nonexisting field (display_phone_number)" } }, { status: 400 });
+  };
+  it("finds a phone number ID directly", async () => {
+    expect(await lookupNumber(meta, G, "777", "t")).toMatchObject({ id: "777", verified_name: "AFM UK" });
+  });
+  it("falls back to the business account's number in Embedded Signup", async () => {
+    expect(await lookupNumber(meta, G, "555", "t", "555")).toMatchObject({ id: "777" });
+  });
+  it("explains when the business account ID was entered by hand", async () => {
+    await expect(lookupNumber(meta, G, "555", "t")).rejects.toThrow(/Business Account ID.*777/);
+  });
+  it("explains when the ID is something else", async () => {
+    await expect(lookupNumber(meta, G, "999", "t")).rejects.toThrow(/isn't a WhatsApp Phone number ID/);
   });
 });

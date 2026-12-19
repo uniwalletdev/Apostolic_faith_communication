@@ -47,6 +47,34 @@ export function sendImage(f: typeof fetch, conn: Connection, to: string, imageUr
   return send(f, conn, { to, type: "image", image: { link: imageUrl, caption: text.slice(0, 1024) } });
 }
 
+export type WhatsAppNumber = { id: string; display_phone_number?: string; verified_name?: string };
+
+/**
+ * Looks up a WhatsApp phone number. Meta answers "(#100) Tried accessing
+ * nonexisting field (display_phone_number)" when the ID is not a phone number,
+ * most often because the WhatsApp Business Account ID or the App ID was used.
+ * With `wabaId` (Embedded Signup) the account's own number is used instead;
+ * without it, the error says which Phone number ID to enter.
+ */
+export async function lookupNumber(f: typeof fetch, graph: string, id: string, token: string, wabaId?: string): Promise<WhatsAppNumber> {
+  const auth = { headers: { Authorization: `Bearer ${token}` } };
+  try {
+    const n = await callJson<Omit<WhatsAppNumber, "id">>(f, `${graph}/${id}?fields=display_phone_number,verified_name`, auth);
+    return { id, ...n };
+  } catch (e) {
+    if (!/nonexisting field|does not exist|Unsupported get request/i.test((e as Error).message)) throw e;
+    let numbers: WhatsAppNumber[] = [];
+    try {
+      numbers = (await callJson<{ data?: WhatsAppNumber[] }>(f, `${graph}/${wabaId ?? id}/phone_numbers?fields=id,display_phone_number,verified_name`, auth)).data ?? [];
+    } catch { /* not a business account either */ }
+    if (wabaId && numbers.length) return numbers.find((n) => n.id === id) ?? numbers[0];
+    const list = numbers.map((n) => `${n.id} (${n.display_phone_number ?? "number"})`).join(", ");
+    throw new ChannelError(list
+      ? `${id} is your WhatsApp Business Account ID, not the Phone number ID. Enter the Phone number ID instead: ${list}.`
+      : `${id} isn't a WhatsApp Phone number ID (it may be the App ID or Business ID). Copy the Phone number ID from WhatsApp › API Setup in the Meta app.`);
+  }
+}
+
 export const whatsapp: ChannelPlugin = {
   key: "whatsapp",
   label: "WhatsApp",
@@ -98,11 +126,8 @@ export const whatsapp: ChannelPlugin = {
 
   async test(ctx) {
     const version = ctx.connection.config.api_version || "v21.0";
-    const data = await callJson<{ display_phone_number?: string; verified_name?: string }>(
-      ctx.fetch,
-      `https://graph.facebook.com/${version}/${ctx.connection.config.phone_number_id}?fields=display_phone_number,verified_name`,
-      { headers: { Authorization: `Bearer ${ctx.connection.secrets.access_token}` } },
-    );
+    if (!ctx.connection.config.phone_number_id) throw new ChannelError("WhatsApp phone number ID is missing");
+    const data = await lookupNumber(ctx.fetch, `https://graph.facebook.com/${version}`, ctx.connection.config.phone_number_id, ctx.connection.secrets.access_token);
     return `Connected to ${data.verified_name ?? "WhatsApp"} (${data.display_phone_number ?? "number"})`;
   },
 };

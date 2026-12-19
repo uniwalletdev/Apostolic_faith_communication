@@ -4,6 +4,7 @@ import { jwtVerify, SignJWT } from "jose";
 import { z } from "zod";
 import { HttpError, requireCan } from "../auth.js";
 import { plugin } from "../channels/index.js";
+import { lookupNumber } from "../channels/whatsapp.js";
 import { callJson } from "../channels/types.js";
 import { decryptJson, encryptJson } from "../lib/crypto.js";
 import type { Deps } from "../services/publish.js";
@@ -331,10 +332,10 @@ export function connectRoutes(app: FastifyInstance, deps: Deps) {
         method: "POST", headers: { ...auth, "Content-Type": "application/json" }, body: JSON.stringify({ messaging_product: "whatsapp", pin }),
       });
     }
-    const info = await callJson<{ display_phone_number?: string; verified_name?: string }>(f, `${graph}/${b.phone_number_id}?fields=display_phone_number,verified_name`, { headers: auth });
+    const info = await lookupNumber(f, graph, b.phone_number_id, token, b.waba_id);
     const verifyToken = randomBytes(18).toString("base64url");
     const id = await save(u, b.location_id, "whatsapp", info.verified_name ?? "WhatsApp",
-      { phone_number_id: b.phone_number_id, waba_id: b.waba_id, display_number: (info.display_phone_number ?? "").replace(/\D/g, ""), api_version: cfg.meta.apiVersion },
+      { phone_number_id: info.id, waba_id: b.waba_id, display_number: (info.display_phone_number ?? "").replace(/\D/g, ""), api_version: cfg.meta.apiVersion },
       { access_token: token, app_secret: cfg.meta.appSecret, verify_token: verifyToken });
     // Point the Meta app's webhook at AFM Connect. Meta checks it straight away,
     // which works because the connection (with its verify token) is saved above.
