@@ -156,6 +156,7 @@ describe("WhatsApp number lookup", () => {
   const meta: typeof fetch = async (input) => {
     const p = new URL(String(input)).pathname.replace(/^\/v[\d.]+/, "");
     if (p === "/777") return Response.json({ display_phone_number: "+44 7868 630451", verified_name: "AFM UK" });
+    if (p === "/946") return Response.json({ error: { message: "Unsupported get request. Object with ID '946' does not exist, cannot be loaded due to missing permissions, or does not support this operation." } }, { status: 400 });
     if (p === "/555/phone_numbers") return Response.json({ data: [{ id: "777", display_phone_number: "+44 7868 630451", verified_name: "AFM UK" }] });
     return Response.json({ error: { message: "(#100) Tried accessing nonexisting field (display_phone_number)" } }, { status: 400 });
   };
@@ -167,6 +168,9 @@ describe("WhatsApp number lookup", () => {
   });
   it("explains when the business account ID was entered by hand", async () => {
     await expect(lookupNumber(meta, G, "555", "t")).rejects.toThrow(/Business Account ID.*777/);
+  });
+  it("explains when the token can't see the number", async () => {
+    await expect(lookupNumber(meta, G, "946", "t")).rejects.toThrow(/access token can't reach.*Assign assets/);
   });
   it("explains when the ID is something else", async () => {
     await expect(lookupNumber(meta, G, "999", "t")).rejects.toThrow(/isn't a WhatsApp Phone number ID/);

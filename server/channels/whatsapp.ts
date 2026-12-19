@@ -62,7 +62,12 @@ export async function lookupNumber(f: typeof fetch, graph: string, id: string, t
     const n = await callJson<Omit<WhatsAppNumber, "id">>(f, `${graph}/${id}?fields=display_phone_number,verified_name`, auth);
     return { id, ...n };
   } catch (e) {
-    if (!/nonexisting field|does not exist|Unsupported get request/i.test((e as Error).message)) throw e;
+    const msg = (e as Error).message;
+    // The ID is real but this token can't see it.
+    if (/Unsupported get request|does not exist|missing permissions/i.test(msg)) {
+      throw new ChannelError(`The access token can't reach Phone number ID ${id}. Give the token access to the WhatsApp Business account that owns this number: Business settings › Users › System users › Assign assets › WhatsApp accounts (full control), then generate a new token with whatsapp_business_management and whatsapp_business_messaging. The token, app and number must all be in the same Meta business.`);
+    }
+    if (!/nonexisting field/i.test(msg)) throw e;
     let numbers: WhatsAppNumber[] = [];
     try {
       numbers = (await callJson<{ data?: WhatsAppNumber[] }>(f, `${graph}/${wabaId ?? id}/phone_numbers?fields=id,display_phone_number,verified_name`, auth)).data ?? [];
