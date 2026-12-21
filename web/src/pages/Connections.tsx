@@ -93,7 +93,7 @@ export default function ConnectionsPage() {
         })}
       </div>
 
-      {options.data && !options.data.meta && <MetaSetupNote o={options.data} />}
+      {options.data && scopes.some((s) => s.id === null) && <MetaSetupNote o={options.data} onSaved={() => { qc.invalidateQueries({ queryKey: ["connect-options"] }); setNotice({ ok: true, text: "Meta app keys saved and checked. Facebook, Instagram and WhatsApp now connect with one click." }); }} />}
 
       {(wizard === "facebook" || wizard === "instagram") && <FacebookWizard scope={scope} options={options.data} onClose={() => setWizard(null)} onManual={() => { setWizard(null); setManual(lookups.channels.find((c) => c.key === "facebook")!); }} />}
       {wizard === "whatsapp" && <WhatsAppWizard scope={scope} options={options.data} onClose={() => setWizard(null)} onDone={done} onManual={() => { setWizard(null); setManual(lookups.channels.find((c) => c.key === "whatsapp")!); }} />}
@@ -102,7 +102,7 @@ export default function ConnectionsPage() {
       {(wizard === "youtube" || wizard === "tiktok" || wizard === "x") && <SocialWizard provider={wizard} scope={scope} options={options.data} onClose={() => setWizard(null)} />}
       {wizard === "email" && <EmailWizard scope={scope} onClose={() => setWizard(null)} onDone={done} />}
       {pick && <PickPage id={pick} onClose={() => setParams({}, { replace: true })} onDone={(t) => { setParams({}, { replace: true }); done(t); }} />}
-      {manual && <ManualForm channel={manual} scope={scope} existing={inScope(manual.key)} onClose={() => setManual(null)} onSaved={() => done(`${manual.label} details saved.`)} />}
+      {manual && <ManualForm channel={manual} scope={scope} existing={inScope(manual.key)} metaOk={!!options.data?.meta} onClose={() => setManual(null)} onSaved={(note) => done(note || `${manual.label} details saved.`)} />}
     </Page>
   );
 }
@@ -461,19 +461,45 @@ function AppKeysForm({ provider, onSaved }: { provider: "youtube" | "tiktok" | "
 
 // ---------------------------------------------------------------- set-up note and manual form
 
-function MetaSetupNote({ o }: { o: Options }) {
+function MetaSetupNote({ o, onSaved }: { o: Options; onSaved: () => void }) {
   return (
-    <details className="card text-sm">
-      <summary className="font-bold cursor-pointer flex items-center gap-2"><Settings2 size={16} className="text-plum-500" />For whoever installed AFM Connect: turn on one-click Facebook, Instagram and WhatsApp</summary>
+    <details className="card text-sm" open={!o.meta}>
+      <summary className="font-bold cursor-pointer flex items-center gap-2"><Settings2 size={16} className="text-plum-500" />
+        {o.meta ? "The church's Meta app (one-click Facebook, Instagram and WhatsApp are on)" : "Turn on one-click Facebook, Instagram and WhatsApp (once, about 10 minutes)"}</summary>
       <ol className="list-decimal pl-5 mt-3 flex flex-col gap-1.5 text-muted">
-        <li>At <a className="underline text-plum-500" href="https://developers.facebook.com/apps/creation/" target="_blank" rel="noreferrer">developers.facebook.com</a> create one app of type <b>Business</b>, owned by the church's Meta Business account (<a className="underline text-plum-500" href="https://business.facebook.com/settings/info" target="_blank" rel="noreferrer">Business settings</a>).</li>
+        <li>At <a className="underline text-plum-500" href="https://developers.facebook.com/apps/creation/" target="_blank" rel="noreferrer">developers.facebook.com</a> create one app of type <b>Business</b>, owned by the church's Meta Business account.</li>
         <li>Add <b>Facebook Login for Business</b>. Under Valid OAuth redirect URIs paste <code className="break-all">{o.setup.facebookRedirect}</code> <button className="text-plum-500 underline" onClick={() => copy(o.setup.facebookRedirect)}>copy</button>. Under App domains add <code>{o.setup.appDomain}</code>.</li>
-        <li>Add <b>WhatsApp</b>, then create an Embedded Signup configuration (WhatsApp › Embedded Signup) and copy its Configuration ID.</li>
-        <li>The App ID and App secret are in the app under <b>App settings › Basic</b> (<a className="underline text-plum-500" href="https://developers.facebook.com/apps/" target="_blank" rel="noreferrer">open your apps</a>).</li>
-        <li>In <a className="underline text-plum-500" href="https://railway.com/dashboard" target="_blank" rel="noreferrer">Railway</a> (app service › Variables) set <code>META_APP_ID</code>, <code>META_APP_SECRET</code> and <code>META_WHATSAPP_CONFIG_ID</code>, then redeploy.</li>
+        <li>Add <b>WhatsApp</b>, then WhatsApp › Embedded Signup › create a configuration and copy its Configuration ID.</li>
+        <li>Paste the <b>App ID</b> and <b>App secret</b> (App settings › Basic) and the Configuration ID here:</li>
       </ol>
-      <p className="mt-2 text-muted">Full steps, including App Review, are in docs/CONNECTIONS.md. This is done once; after that every location connects with one click.</p>
+      <MetaAppForm onSaved={onSaved} />
+      <p className="mt-2 text-muted">After this, each location connects with one click and no IDs or tokens. Full steps, including App Review, are in docs/CONNECTIONS.md.</p>
     </details>
+  );
+}
+
+function MetaAppForm({ onSaved }: { onSaved: () => void }) {
+  const cur = useQuery({ queryKey: ["meta-app"], queryFn: () => api<{ app_id: string; has_secret: boolean; whatsapp_config_id: string; source: string | null }>("/api/connect/meta-app") });
+  const [id, setId] = useState<string | null>(null);
+  const [secret, setSecret] = useState("");
+  const [configId, setConfigId] = useState<string | null>(null);
+  const idValue = id ?? cur.data?.app_id ?? "";
+  const configValue = configId ?? cur.data?.whatsapp_config_id ?? "";
+  const keepSecret = !!cur.data?.has_secret && idValue === cur.data.app_id;
+  const save = useMutation({
+    mutationFn: () => api("/api/connect/meta-app", { method: "PUT", body: { app_id: idValue.trim(), app_secret: secret.trim() || undefined, whatsapp_config_id: configValue.trim() } }),
+    onSuccess: () => { setSecret(""); cur.refetch(); onSaved(); },
+  });
+  return (
+    <form className="flex flex-col gap-2 mt-3 max-w-md" onSubmit={(e) => { e.preventDefault(); save.mutate(); }}>
+      <input className="input font-mono text-xs" aria-label="App ID" placeholder="App ID" value={idValue} onChange={(e) => setId(e.target.value)} required autoComplete="off" />
+      <input className="input font-mono text-xs" aria-label="App secret" type="password" autoComplete="new-password"
+        placeholder={keepSecret ? "App secret (saved; leave empty to keep)" : "App secret"} value={secret} onChange={(e) => setSecret(e.target.value)} />
+      <input className="input font-mono text-xs" aria-label="WhatsApp Configuration ID" placeholder="WhatsApp Configuration ID (for one-click WhatsApp)" value={configValue} onChange={(e) => setConfigId(e.target.value)} autoComplete="off" />
+      {cur.data?.source === "railway" && <span className="text-xs text-muted">Currently using the keys set in Railway. Saving here replaces them.</span>}
+      <ErrorNote error={save.error} />
+      <button className="btn-primary self-start" disabled={save.isPending || !idValue}>{save.isPending ? <Spinner /> : null}Save and check</button>
+    </form>
   );
 }
 
@@ -493,34 +519,45 @@ function WhereToFind({ f, site }: { f: FieldSpec; site?: string }) {
   );
 }
 
-function ManualForm({ channel, scope, existing, onClose, onSaved }: { channel: ChannelInfo; scope: string | null; existing?: Conn; onClose: () => void; onSaved: () => void }) {
-  const { lookups } = useApp();
+function ManualForm({ channel, scope, existing, metaOk, onClose, onSaved }: { channel: ChannelInfo; scope: string | null; existing?: Conn; metaOk: boolean; onClose: () => void; onSaved: (note?: string) => void }) {
   const [config, setConfig] = useState<Record<string, string>>(existing?.config ?? {});
   const [secrets, setSecrets] = useState<Record<string, string>>({});
-  const save = useMutation({ mutationFn: () => api("/api/connections", { method: "PUT", body: { location_id: scope, channel: channel.key, label: existing?.label, config, secrets } }), onSuccess: onSaved });
-  const webhook = `${lookups.apiBaseUrl}/webhooks/whatsapp`;
+  const save = useMutation({
+    mutationFn: async () => {
+      const r = await api<{ id: string; note?: string }>("/api/connections", { method: "PUT", body: { location_id: scope, channel: channel.key, label: existing?.label, config, secrets } });
+      if (channel.key !== "whatsapp") return r.note;
+      const t = await api<{ ok: boolean; message: string }>(`/api/connections/${r.id}/test`, { body: {} });
+      if (!t.ok) throw new Error(`Saved, but the test failed: ${t.message}`);
+      return [t.message, r.note].filter(Boolean).join(". ");
+    },
+    onSuccess: onSaved,
+  });
+  // The App secret is only optional when the church's Meta app keys are saved.
+  const isAdvanced = (f: FieldSpec) => !!f.advanced && !(f.key === "app_secret" && !metaOk);
+  const configInput = (f: FieldSpec) => (
+    <Field key={f.key} label={f.label} hint={<WhereToFind f={f} site={config.site_url} />}><input className="input" value={config[f.key] ?? ""} placeholder={f.placeholder} onChange={(e) => setConfig({ ...config, [f.key]: e.target.value })} /></Field>
+  );
+  const secretInput = (f: FieldSpec) => (
+    <Field key={f.key} label={f.label} hint={<>
+      {existing?.secrets[f.key] && <span className="flex items-center gap-1"><KeyRound size={11} />Saved ({existing.secrets[f.key]}). Leave blank to keep it.</span>}
+      <WhereToFind f={f} site={config.site_url} />
+    </>}>
+      <input className="input font-mono" type="password" autoComplete="off" value={secrets[f.key] ?? ""} onChange={(e) => setSecrets({ ...secrets, [f.key]: e.target.value })} />
+    </Field>
+  );
+  const more = [...channel.configFields.filter(isAdvanced).map(configInput), ...channel.secretFields.filter(isAdvanced).map(secretInput)];
   return (
     <Modal title={`${channel.label}: enter details by hand`} onClose={onClose}>
       <form className="flex flex-col gap-3" onSubmit={(e) => { e.preventDefault(); save.mutate(); }}>
         <p className="text-sm bg-plum-50 rounded-xl p-3">{channel.howToConnect}</p>
-        {channel.key === "whatsapp" && (
-          <div className="text-sm rounded-xl bg-gold-soft p-3">Webhook URL for the Meta app: <code className="font-bold break-all">{webhook}</code>
-            <button type="button" className="ml-2 text-plum-500 underline" onClick={() => copy(webhook)}>copy</button>
-            <div className="text-xs mt-1">Subscribe the webhook to <b>messages</b>. Use the same verify token you enter below.</div></div>
+        {channel.configFields.filter((f) => !isAdvanced(f)).map(configInput)}
+        {channel.secretFields.filter((f) => !isAdvanced(f)).map(secretInput)}
+        {more.length > 0 && (
+          <details className="text-sm"><summary className="cursor-pointer text-muted">More settings (optional, filled in automatically)</summary>
+            <div className="flex flex-col gap-3 mt-3">{more}</div></details>
         )}
-        {channel.configFields.map((f) => (
-          <Field key={f.key} label={f.label} hint={<WhereToFind f={f} site={config.site_url} />}><input className="input" value={config[f.key] ?? ""} placeholder={f.placeholder} onChange={(e) => setConfig({ ...config, [f.key]: e.target.value })} /></Field>
-        ))}
-        {channel.secretFields.map((f) => (
-          <Field key={f.key} label={f.label} hint={<>
-            {existing?.secrets[f.key] && <span className="flex items-center gap-1"><KeyRound size={11} />Saved ({existing.secrets[f.key]}). Leave blank to keep it.</span>}
-            <WhereToFind f={f} site={config.site_url} />
-          </>}>
-            <input className="input font-mono" type="password" autoComplete="off" value={secrets[f.key] ?? ""} onChange={(e) => setSecrets({ ...secrets, [f.key]: e.target.value })} />
-          </Field>
-        ))}
         <ErrorNote error={save.error} />
-        <button className="btn-primary" disabled={save.isPending}>Save</button>
+        <button className="btn-primary" disabled={save.isPending}>{save.isPending ? <Spinner /> : null}{channel.key === "whatsapp" ? "Save and check" : "Save"}</button>
       </form>
     </Modal>
   );

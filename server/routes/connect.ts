@@ -7,6 +7,7 @@ import { plugin } from "../channels/index.js";
 import { lookupNumber } from "../channels/whatsapp.js";
 import { callJson } from "../channels/types.js";
 import { decryptJson, encryptJson } from "../lib/crypto.js";
+import { clearMetaApp, metaApp, metaReady, saveMetaApp, setWhatsAppWebhook } from "../lib/metaApp.js";
 import type { Deps } from "../services/publish.js";
 import { audit, nullableUuid, user, uuid } from "./util.js";
 
@@ -21,7 +22,8 @@ import { audit, nullableUuid, user, uuid } from "./util.js";
 //   YouTube / TikTok / X  sign in to the church account (OAuth); we keep a refresh token
 //
 // Facebook and WhatsApp need one Meta app, set up once when AFM Connect is
-// installed (META_APP_ID / META_APP_SECRET); see docs/CONNECTIONS.md.
+// installed: its keys are pasted on the Connections page (or set as META_APP_ID /
+// META_APP_SECRET in Railway); see docs/CONNECTIONS.md.
 
 const enc = (s: string) => new TextEncoder().encode(s);
 type Social = "youtube" | "tiktok" | "x";
@@ -34,7 +36,44 @@ interface MetaPage { id: string; name: string; access_token: string; picture?: {
 export function connectRoutes(app: FastifyInstance, deps: Deps) {
   const { db, cfg } = deps;
   const graph = `https://graph.facebook.com/${cfg.meta.apiVersion}`;
-  const metaReady = () => !!(cfg.meta.appId && cfg.meta.appSecret);
+  const meta = () => metaApp(db, cfg);
+
+  // ---------------------------------------------------------------- The church's Meta app keys (pasted once)
+
+  app.get("/api/connect/meta-app", async (req) => {
+    requireCan(req, "manage", null);
+    const m = await meta();
+    return { app_id: m.appId, has_secret: !!m.appSecret, whatsapp_config_id: m.whatsappConfigId, source: m.source, ready: metaReady(m) };
+  });
+
+  app.put("/api/connect/meta-app", async (req) => {
+    const u = requireCan(req, "manage", null);
+    const b = z.object({
+      app_id: z.string().trim().regex(/^\d{5,30}$/, "The App ID is a long number, found in App settings › Basic."),
+      app_secret: z.string().trim().max(200).optional(),
+      whatsapp_config_id: z.string().trim().regex(/^\d*$/, "The Configuration ID is a long number, found in WhatsApp › Embedded Signup.").optional(),
+    }).parse(req.body);
+    if (b.app_secret && !/^[0-9a-f]{32}$/i.test(b.app_secret)) throw new HttpError(400, "That doesn't look like an App secret. It is 32 letters and numbers, under App settings › Basic › App secret › Show.");
+    // Check the ID and secret belong together before saving them.
+    const cur = await meta();
+    const secret = b.app_secret || (cur.appId === b.app_id ? cur.appSecret : "");
+    if (!secret) throw new HttpError(400, "Paste the App secret too.");
+    try {
+      await callJson(deps.fetch, `${graph}/${b.app_id}?fields=id&access_token=${encodeURIComponent(`${b.app_id}|${secret}`)}`);
+    } catch {
+      throw new HttpError(400, "Meta didn't accept that App ID and App secret together. Copy both again from App settings › Basic.");
+    }
+    await saveMetaApp(db, cfg, { app_id: b.app_id, app_secret: b.app_secret, whatsapp_config_id: b.whatsapp_config_id });
+    await audit(deps, u, "update", "app_keys", "meta", { app_id: b.app_id });
+    return { ok: true };
+  });
+
+  app.delete("/api/connect/meta-app", async (req) => {
+    const u = requireCan(req, "manage", null);
+    await clearMetaApp(db);
+    await audit(deps, u, "delete", "app_keys", "meta");
+    return { ok: true };
+  });
 
   // ---------------------------------------------------------------- Developer app keys for YouTube, TikTok and X
   // A national admin can paste them on the Connections page (secret stored encrypted);
@@ -137,12 +176,13 @@ export function connectRoutes(app: FastifyInstance, deps: Deps) {
   // What can be connected with one click on this installation.
   app.get("/api/connect/options", async (req) => {
     user(req);
+    const m = await meta();
     return {
-      meta: metaReady(),
-      whatsapp: metaReady() && !!cfg.meta.whatsappConfigId,
-      metaAppId: cfg.meta.appId || null,
-      whatsappConfigId: cfg.meta.whatsappConfigId || null,
-      apiVersion: cfg.meta.apiVersion,
+      meta: metaReady(m),
+      whatsapp: metaReady(m) && !!m.whatsappConfigId,
+      metaAppId: m.appId || null,
+      whatsappConfigId: m.whatsappConfigId || null,
+      apiVersion: m.apiVersion,
       youtube: ready("youtube", await appKeys("youtube")),
       tiktok: ready("tiktok", await appKeys("tiktok")),
       x: ready("x", await appKeys("x")),
@@ -159,10 +199,11 @@ export function connectRoutes(app: FastifyInstance, deps: Deps) {
   app.post("/api/connect/meta/start", async (req) => {
     const b = z.object({ location_id: nullableUuid }).parse(req.body);
     const u = requireCan(req, "manage", b.location_id);
-    if (!metaReady()) throw new HttpError(400, "One-click Facebook isn't set up on this installation yet. Use \"Enter details by hand\", or ask whoever installed AFM Connect to add the Meta app (docs/CONNECTIONS.md).");
+    const m = await meta();
+    if (!metaReady(m)) throw new HttpError(400, "One-click Facebook isn't set up on this installation yet. Use \"Enter details by hand\", or ask whoever installed AFM Connect to add the Meta app (docs/CONNECTIONS.md).");
     const state = await signState({ kind: "meta", uid: u.id, location: b.location_id });
     const url = `https://www.facebook.com/${cfg.meta.apiVersion}/dialog/oauth?` + new URLSearchParams({
-      client_id: cfg.meta.appId, redirect_uri: `${cfg.publicBaseUrl}/api/connect/meta/callback`, state, response_type: "code", scope: META_SCOPES.join(","),
+      client_id: m.appId, redirect_uri: `${cfg.publicBaseUrl}/api/connect/meta/callback`, state, response_type: "code", scope: META_SCOPES.join(","),
     });
     return { url };
   });
@@ -171,12 +212,13 @@ export function connectRoutes(app: FastifyInstance, deps: Deps) {
     try {
       if (req.query.error) return back(reply, { connect_error: "Facebook sign-in was cancelled." });
       const { u, location } = await readState(req, req.query.state, "meta");
+      const m = await meta();
       const short = await callJson<{ access_token: string }>(deps.fetch, `${graph}/oauth/access_token?` + new URLSearchParams({
-        client_id: cfg.meta.appId, client_secret: cfg.meta.appSecret, redirect_uri: `${cfg.publicBaseUrl}/api/connect/meta/callback`, code: req.query.code ?? "",
+        client_id: m.appId, client_secret: m.appSecret, redirect_uri: `${cfg.publicBaseUrl}/api/connect/meta/callback`, code: req.query.code ?? "",
       }));
       // A long-lived user token gives Page tokens that do not expire.
       const long = await callJson<{ access_token: string }>(deps.fetch, `${graph}/oauth/access_token?` + new URLSearchParams({
-        grant_type: "fb_exchange_token", client_id: cfg.meta.appId, client_secret: cfg.meta.appSecret, fb_exchange_token: short.access_token,
+        grant_type: "fb_exchange_token", client_id: m.appId, client_secret: m.appSecret, fb_exchange_token: short.access_token,
       }));
       const pages = await callJson<{ data: MetaPage[] }>(deps.fetch, `${graph}/me/accounts?` + new URLSearchParams({
         fields: "id,name,access_token,picture{url},instagram_business_account{id,username}", limit: "100", access_token: long.access_token,
@@ -317,10 +359,11 @@ export function connectRoutes(app: FastifyInstance, deps: Deps) {
       coexistence: z.boolean().default(true),
     }).parse(req.body);
     const u = requireCan(req, "manage", b.location_id);
-    if (!metaReady() || !cfg.meta.whatsappConfigId) throw new HttpError(400, "One-click WhatsApp isn't set up on this installation yet. Use \"Enter details by hand\".");
+    const m = await meta();
+    if (!metaReady(m) || !m.whatsappConfigId) throw new HttpError(400, "One-click WhatsApp isn't set up on this installation yet. Use \"Enter details by hand\".");
     const f = deps.fetch;
     const token = (await callJson<{ access_token: string }>(f, `${graph}/oauth/access_token?` + new URLSearchParams({
-      client_id: cfg.meta.appId, client_secret: cfg.meta.appSecret, code: b.code,
+      client_id: m.appId, client_secret: m.appSecret, code: b.code,
     }))).access_token;
     const auth = { Authorization: `Bearer ${token}` };
     // Let our app receive this number's messages.
@@ -336,18 +379,12 @@ export function connectRoutes(app: FastifyInstance, deps: Deps) {
     const verifyToken = randomBytes(18).toString("base64url");
     const id = await save(u, b.location_id, "whatsapp", info.verified_name ?? "WhatsApp",
       { phone_number_id: info.id, waba_id: b.waba_id, display_number: (info.display_phone_number ?? "").replace(/\D/g, ""), api_version: cfg.meta.apiVersion },
-      { access_token: token, app_secret: cfg.meta.appSecret, verify_token: verifyToken });
+      { access_token: token, app_secret: m.appSecret, verify_token: verifyToken });
     // Point the Meta app's webhook at AFM Connect. Meta checks it straight away,
     // which works because the connection (with its verify token) is saved above.
     let webhook = "Webhook set automatically.";
     try {
-      await callJson(f, `${graph}/${cfg.meta.appId}/subscriptions`, {
-        method: "POST",
-        body: new URLSearchParams({
-          object: "whatsapp_business_account", callback_url: `${cfg.mediaBaseUrl}/webhooks/whatsapp`, fields: "messages",
-          verify_token: verifyToken, access_token: `${cfg.meta.appId}|${cfg.meta.appSecret}`,
-        }),
-      });
+      await setWhatsAppWebhook(f, cfg, m, verifyToken);
     } catch (e) {
       webhook = `Connected, but the webhook could not be set automatically (${(e as Error).message}). Members' replies won't arrive until it is; see docs/CONNECTIONS.md.`;
       await db.query(`update connections set last_error = $2 where id = $1`, [id, webhook]);

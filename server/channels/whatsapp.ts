@@ -84,16 +84,16 @@ export const whatsapp: ChannelPlugin = {
   key: "whatsapp",
   label: "WhatsApp",
   howToConnect:
-    "In Meta Business Manager, connect the church number to the WhatsApp Cloud API (choose Coexistence to keep using the WhatsApp Business app). Copy the Phone number ID, a permanent System User token and the App secret here. Set the webhook URL shown below in the Meta app.",
+    "Only two things are needed: the Phone number ID and a permanent System User token. AFM Connect finds the number and name, and sets the webhook itself once the church's Meta app keys are saved on this page.",
   configFields: [
-    { key: "phone_number_id", label: "Phone number ID", placeholder: "e.g. 123456789012345", help: "In the Meta app: WhatsApp › API Setup, under the church number.", link: { href: "https://developers.facebook.com/apps/", text: "Open your Meta apps" } },
-    { key: "display_number", label: "WhatsApp number (shown to members)", placeholder: "e.g. 447868630451", help: "The church number as listed in WhatsApp Manager, digits only.", link: { href: "https://business.facebook.com/wa/manage/phone-numbers/", text: "Open WhatsApp Manager" } },
-    { key: "api_version", label: "Graph API version", placeholder: "v21.0", help: "Leave as v21.0 unless told otherwise.", link: { href: "https://developers.facebook.com/docs/graph-api/changelog", text: "See current versions" } },
+    { key: "phone_number_id", label: "Phone number ID", placeholder: "e.g. 945671151973686", help: "WhatsApp Manager › Phone numbers: click the number; the Phone number ID is under it.", link: { href: "https://business.facebook.com/wa/manage/phone-numbers/", text: "Open WhatsApp Manager" } },
+    { key: "display_number", label: "WhatsApp number (shown to members)", placeholder: "found automatically", help: "Leave blank: AFM Connect reads it from Meta.", advanced: true },
+    { key: "api_version", label: "Graph API version", placeholder: "v21.0", help: "Leave blank unless told otherwise.", advanced: true },
   ],
   secretFields: [
-    { key: "access_token", label: "System User access token", help: "Business settings › Users › System users › Generate new token (choose the church app; permissions whatsapp_business_messaging and whatsapp_business_management; never expires).", link: { href: "https://business.facebook.com/settings/system-users", text: "Open System users" } },
-    { key: "app_secret", label: "App secret (checks webhook signatures)", help: "In the Meta app: App settings › Basic › App secret › Show.", link: { href: "https://developers.facebook.com/apps/", text: "Open your Meta apps" } },
-    { key: "verify_token", label: "Webhook verify token (any phrase you choose)", help: "Make up a phrase and enter the same one in the Meta app: WhatsApp › Configuration › Webhook." },
+    { key: "access_token", label: "System User access token", help: "Business settings › System users › pick the user › Assign assets: give it the church app and the WhatsApp account (full control). Then Generate new token: choose the app, tick whatsapp_business_messaging and whatsapp_business_management, expiry Never.", link: { href: "https://business.facebook.com/settings/system-users", text: "Open System users" } },
+    { key: "app_secret", label: "App secret (checks members' replies are really from Meta)", help: "Leave blank if the church's Meta app keys are saved on the Connections page. Otherwise: App settings › Basic › App secret › Show.", link: { href: "https://developers.facebook.com/apps/", text: "Open your Meta apps" }, advanced: true },
+    { key: "verify_token", label: "Webhook verify token", help: "Leave blank: AFM Connect makes one.", advanced: true },
   ],
 
   async publish(ctx, { post, imageUrl, video }) {

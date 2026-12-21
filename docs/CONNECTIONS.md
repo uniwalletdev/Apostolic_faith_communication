@@ -30,7 +30,10 @@ Done once by whoever installs AFM Connect. After this every location connects wi
    `https://<PUBLIC_BASE_URL>/api/connect/meta/callback` (also shown on the Connections page).
 4. **Add product › WhatsApp.** Then **WhatsApp › Embedded Signup › Create configuration**, tick
    WhatsApp Cloud API (and *WhatsApp Business app onboarding* for Coexistence), and copy the **Configuration ID**.
-5. In Railway set `META_APP_ID`, `META_APP_SECRET`, `META_WHATSAPP_CONFIG_ID`, then redeploy.
+5. On the AFM Connect **Connections** page (signed in as a national admin), open *Turn on one-click Facebook,
+   Instagram and WhatsApp* and paste the App ID, App secret and Configuration ID, then **Save and check**.
+   AFM Connect checks the ID and secret with Meta before saving; the secret is stored encrypted. No redeploy needed.
+   (Setting `META_APP_ID`, `META_APP_SECRET`, `META_WHATSAPP_CONFIG_ID` in Railway still works; keys saved on the page win.)
 6. **App Review:** request Advanced Access for `pages_show_list`, `pages_manage_posts`, `pages_read_engagement`,
    `business_management`, `instagram_basic`, `instagram_content_publish`, `whatsapp_business_management` and
    `whatsapp_business_messaging`, and complete **Business verification**. Until approved, only people with a role
@@ -66,13 +69,15 @@ intended and restricted to logged-in administrators.
 3. Connect the number with **Embedded Signup → "Connect your existing WhatsApp Business app"** (Coexistence).
    The pastor's phone must use the **WhatsApp Business app**, kept up to date. Choose **not** to share chat history.
    (If the app is not a Tech Provider, an official Meta partner can do this step.)
-4. In Business Settings create a **System User** with full control of the WhatsApp account and generate a
-   **permanent token** with `whatsapp_business_messaging` and `whatsapp_business_management`.
-5. In AFM Connect enter: Phone number ID, the WhatsApp number (e.g. `447868630451`), the token, the **App secret**
-   (App settings → Basic) and a **verify token** (any phrase you choose).
-6. In the Meta app → WhatsApp → Configuration: Callback URL `https://<AFM Connect address>/webhooks/whatsapp`,
-   the same verify token, then subscribe to **messages**.
-7. Send `JOIN BEXLEY` from your phone to test.
+4. In Business Settings create a **System User**. Under **Assign assets** give it the church app and the
+   WhatsApp account (full control), then generate a **permanent token** with `whatsapp_business_messaging` and
+   `whatsapp_business_management`. The system user, app and number must be in the same Meta business, or Meta
+   answers "Object with ID ... does not exist, cannot be loaded due to missing permissions".
+5. In AFM Connect enter just two things: the **Phone number ID** (WhatsApp Manager → Phone numbers, under the
+   number) and the **token**, then **Save and check**. AFM Connect reads the number and name from Meta, makes a
+   verify token, and, when the Meta app keys are saved on the Connections page, fills in the App secret and sets the
+   webhook itself. Without saved Meta app keys, also enter the App secret and set the webhook as AFM Connect shows.
+6. Send `JOIN BEXLEY` from your phone to test.
 
 AFM Connect only sends inside the free 24-hour window. Paid "template" messages are not used, so there are no
 WhatsApp charges.

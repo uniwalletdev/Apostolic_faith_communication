@@ -23,6 +23,7 @@ const fakeFetch: typeof fetch = async (input, init) => {
   if (typeof body === "string") { try { body = JSON.parse(body); } catch { /* text */ } }
   if (body instanceof URLSearchParams) body = Object.fromEntries(body);
   calls.push({ url, body });
+  if (url.includes("graph.facebook.com") && url.includes("/PNID?fields=")) return Response.json({ display_phone_number: "+44 7868 630451", verified_name: "AFM UK" });
   if (url.includes("graph.facebook.com") && url.endsWith("/messages")) return Response.json({ messages: [{ id: "wamid." + calls.length }] });
   if (url.includes("graph.facebook.com") && url.includes("/photos")) return Response.json({ id: "1", post_id: "111_222" });
   if (url.includes("graph.facebook.com") && url.includes("/feed")) return Response.json({ id: "111_333" });

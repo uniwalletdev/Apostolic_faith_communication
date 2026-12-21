@@ -1,9 +1,12 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { HttpError, requireCan } from "../auth.js";
+import { randomBytes } from "node:crypto";
 import { plugin } from "../channels/index.js";
+import { lookupNumber } from "../channels/whatsapp.js";
 import { decryptJson, encryptJson, mask } from "../lib/crypto.js";
 import { CHANNELS } from "../lib/format.js";
+import { metaApp, metaReady, setWhatsAppWebhook } from "../lib/metaApp.js";
 import type { Deps } from "../services/publish.js";
 import { audit, bind, nullableUuid, rowOr404, scopeFilter, user, uuid } from "./util.js";
 
@@ -43,13 +46,38 @@ export function connectionRoutes(app: FastifyInstance, deps: Deps) {
     const old = existing?.secret_enc ? decryptJson(existing.secret_enc, cfg.encryptionKey) : {};
     const merged = { ...old };
     for (const f of p.secretFields) if (b.secrets[f.key]?.trim()) merged[f.key] = b.secrets[f.key].trim();
-    const config = Object.fromEntries(p.configFields.map((f) => [f.key, (b.config[f.key] ?? "").trim()]).filter(([, v]) => v));
+    const config: Record<string, string> = Object.fromEntries(p.configFields.map((f) => [f.key, (b.config[f.key] ?? "").trim()]).filter(([, v]) => v));
+    let label = b.label ?? null;
+    // WhatsApp by hand needs only the Phone number ID and a token: the rest is worked out here.
+    const m = b.channel === "whatsapp" ? await metaApp(db, cfg) : null;
+    if (m) {
+      if (!merged.access_token) throw new HttpError(400, "Paste the System User access token.");
+      if (!config.phone_number_id) throw new HttpError(400, "Paste the Phone number ID (WhatsApp Manager › Phone numbers, under the number).");
+      if (!merged.app_secret && m.appSecret) merged.app_secret = m.appSecret;
+      if (!merged.app_secret) throw new HttpError(400, "Paste the App secret too (App settings › Basic), or save the church's Meta app keys on this page first so it is filled in for you.");
+      merged.verify_token ||= randomBytes(18).toString("base64url");
+      config.api_version ||= m.apiVersion;
+      try {
+        const n = await lookupNumber(deps.fetch, `https://graph.facebook.com/${config.api_version}`, config.phone_number_id, merged.access_token);
+        config.phone_number_id = n.id;
+        config.display_number ||= (n.display_phone_number ?? "").replace(/\D/g, "");
+        label ||= n.verified_name ?? null;
+      } catch (e) { throw new HttpError(400, (e as Error).message); }
+    }
     const secretEnc = Object.keys(merged).length ? encryptJson(merged, cfg.encryptionKey) : null;
     const r = existing
-      ? await db.query(`update connections set label=$2, config=$3, secret_enc=$4, status='connected', last_error=null where id=$1 returning id`, [existing.id, b.label ?? null, config, secretEnc])
-      : await db.query(`insert into connections (location_id, channel, label, config, secret_enc, status) values ($1,$2,$3,$4,$5,'connected') returning id`, [b.location_id, b.channel, b.label ?? null, config, secretEnc]);
+      ? await db.query(`update connections set label=$2, config=$3, secret_enc=$4, status='connected', last_error=null where id=$1 returning id`, [existing.id, label, config, secretEnc])
+      : await db.query(`insert into connections (location_id, channel, label, config, secret_enc, status) values ($1,$2,$3,$4,$5,'connected') returning id`, [b.location_id, b.channel, label, config, secretEnc]);
     await audit(deps, u, "save", "connection", r.rows[0].id, { channel: b.channel, location_id: b.location_id, config });
-    return { id: r.rows[0].id };
+    let note: string | undefined;
+    // With the church's Meta app saved, point its webhook here too, so members' replies arrive.
+    if (m && metaReady(m) && merged.app_secret === m.appSecret) {
+      try { await setWhatsAppWebhook(deps.fetch, cfg, m, merged.verify_token); note = "Webhook set automatically."; }
+      catch (e) { note = `Saved, but the webhook could not be set automatically (${(e as Error).message}).`; }
+    } else if (m) {
+      note = `Set the webhook in the Meta app (WhatsApp › Configuration): URL ${cfg.mediaBaseUrl}/webhooks/whatsapp, verify token ${merged.verify_token}, field "messages".`;
+    }
+    return { id: r.rows[0].id, note };
   });
 
   app.post<{ Params: { id: string } }>("/api/connections/:id/test", async (req) => {

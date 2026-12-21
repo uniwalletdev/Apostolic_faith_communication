@@ -30,7 +30,9 @@ const fakeFetch: typeof fetch = async (input, init) => {
     if (p === "/999") return Response.json({ username: "afmuk" });
     if (p === "/555/subscribed_apps") return Response.json({ success: true });
     if (p === "/777" ) return Response.json({ display_phone_number: "+44 7868 630451", verified_name: "AFM UK" });
-    if (p === "/APPID/subscriptions") return Response.json({ success: true });
+    if (p === "/APPID/subscriptions" || p === "/NEWAPP1/subscriptions") return Response.json({ success: true });
+    if (p === "/11111111" && u.searchParams.get("access_token") === "11111111|" + "a".repeat(32)) return Response.json({ id: "11111111" });
+    if (p === "/11111111") return Response.json({ error: { message: "Invalid OAuth access token" } }, { status: 400 });
   }
   if (url === "https://church.example/wp-json/") return Response.json({ url: "https://church.example", authentication: { "application-passwords": { endpoints: { authorization: "https://church.example/wp-admin/authorize-application.php" } } } });
   if (url.startsWith("https://church.example/wp-json/wp/v2/users/me")) return Response.json({ id: 1, name: "Editor" });
@@ -143,5 +145,35 @@ describe("one-click connections", () => {
     expect(r).toEqual({ bot: { username: "afm_posts_bot", name: "AFM Posts" }, chats: [{ id: "-100123", title: "AFM UK News", type: "channel", username: "afmuknews", admin: true }] });
     const bad = await app.inject({ method: "POST", url: "/api/connect/telegram/check", headers: { cookie }, payload: { token: "hello" } });
     expect(bad.statusCode).toBe(400);
+  });
+
+  it("saves the church's Meta app keys on the page after checking them with Meta", async () => {
+    const bad = await app.inject({ method: "PUT", url: "/api/connect/meta-app", headers: { cookie }, payload: { app_id: "11111111", app_secret: "b".repeat(32) } });
+    expect(bad.statusCode).toBe(400);
+    expect(bad.json().error).toMatch(/didn't accept/);
+    const ok = await app.inject({ method: "PUT", url: "/api/connect/meta-app", headers: { cookie }, payload: { app_id: "11111111", app_secret: "a".repeat(32), whatsapp_config_id: "4242" } });
+    expect(ok.statusCode).toBe(200);
+    const got = (await app.inject({ url: "/api/connect/meta-app", headers: { cookie } })).json();
+    expect(got).toEqual({ app_id: "11111111", has_secret: true, whatsapp_config_id: "4242", source: "page", ready: true });
+    expect(JSON.stringify(got)).not.toContain("aaaa");
+    const o = (await app.inject({ url: "/api/connect/options", headers: { cookie } })).json();
+    expect(o).toMatchObject({ meta: true, whatsapp: true, metaAppId: "11111111", whatsappConfigId: "4242" });
+    await app.inject({ method: "DELETE", url: "/api/connect/meta-app", headers: { cookie } });
+    expect((await app.inject({ url: "/api/connect/meta-app", headers: { cookie } })).json()).toMatchObject({ app_id: "APPID", source: "railway" });
+  });
+
+  it("connects WhatsApp by hand with only the Phone number ID and a token", async () => {
+    calls.length = 0;
+    const r = await app.inject({ method: "PUT", url: "/api/connections", headers: { cookie }, payload: { location_id: bexleyId, channel: "whatsapp", config: { phone_number_id: "777" }, secrets: { access_token: "HAND-TOKEN" } } });
+    expect(r.statusCode).toBe(200);
+    expect(r.json().note).toBe("Webhook set automatically.");
+    const wa = await conn("whatsapp");
+    expect(wa).toMatchObject({ label: "AFM UK", config: { phone_number_id: "777", display_number: "447868630451", api_version: "v21.0" }, secrets: { access_token: "HAND-TOKEN", app_secret: "APPSECRET" } });
+    expect(wa.secrets.verify_token).toBeTruthy();
+    const sub = calls.find((c) => c.url.includes("/APPID/subscriptions"))!;
+    expect(new URLSearchParams(sub.body).get("verify_token")).toBe(wa.secrets.verify_token);
+    // A wrong ID is refused straight away with a plain explanation.
+    const wrong = await app.inject({ method: "PUT", url: "/api/connections", headers: { cookie }, payload: { location_id: bexleyId, channel: "whatsapp", config: { phone_number_id: "31337" }, secrets: { access_token: "HAND-TOKEN" } } });
+    expect(wrong.statusCode).toBe(400);
   });
 });
