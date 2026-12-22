@@ -13,6 +13,10 @@ export function createPool(url: string, ssl: boolean | "no-verify"): pg.Pool {
   // An idle connection dropped by the database (e.g. Postgres restarting) must not crash the app;
   // the pool opens a fresh connection on the next query.
   pool.on("error", (e) => console.error("database connection lost:", e.message));
+  // The same for a connection that is in use (the scheduler's lock, a transaction): without a
+  // handler on the client itself, Node treats the drop as unhandled and the whole server stops.
+  // The query in progress fails with an error instead, and the pool replaces the connection.
+  pool.on("connect", (client) => client.on("error", (e) => console.error("database connection lost while in use:", e.message)));
   return pool;
 }
 
