@@ -4,10 +4,10 @@ import { useState } from "react";
 import { api, can, fileToBase64 } from "../api";
 import { locName, useApp, useEditableLocations } from "../App";
 import { TEMPLATES } from "../templates";
-import { Checkboxes, Empty, ErrorNote, Field, fmtDateTime, Modal, Page, Status, channelName } from "../ui";
+import { Checkboxes, Empty, ErrorNote, Field, fmtDateTime, FoldButton, Modal, Page, Status, channelName } from "../ui";
 
 interface PostRow {
-  id: string; location_id: string | null; title: string; body: string; status: string; publish_at: string | null; channels: string[];
+  id: string; location_id: string | null; title: string; body: string; status: string; publish_at: string | null; created_at?: string; channels: string[];
   source: string; image_id: string | null; link_url?: string | null; audience_lists?: string[]; expires_at?: string | null;
   deliveries: { channel: string; status: string; detail: string | null; external_url: string | null }[];
 }
@@ -24,10 +24,28 @@ export const POST_CHANNELS = [
 
 const SOURCE: Record<string, string> = { manual: "", event_reminder: "Reminder", memory_verse: "Memory verse", live_alert: "Live alert" };
 
+const RECENT_DAYS = 7, OLDER_STEP = 20;
+
+/** Current posts first. Anything waiting for a person is never folded away, however old it is. */
+export function splitPosts<T extends { status: string; publish_at: string | null; created_at?: string }>(posts: T[], now = Date.now()) {
+  const out = { waiting: [] as T[], coming: [] as T[], recent: [] as T[], older: [] as T[] };
+  const time = (p: T) => new Date(p.publish_at ?? p.created_at ?? 0).getTime();
+  for (const p of posts) {
+    if (p.status === "pending_approval" || p.status === "draft") out.waiting.push(p);
+    else if (p.status === "scheduled" || p.status === "publishing") out.coming.push(p);
+    else if (p.status !== "cancelled" && time(p) >= now - RECENT_DAYS * 86_400_000) out.recent.push(p);
+    else out.older.push(p);
+  }
+  out.coming.sort((a, b) => time(a) - time(b)); // the next one first
+  return out;
+}
+
 export default function PostsPage() {
   const { me, lookups, location } = useApp();
   const qc = useQueryClient();
   const [tab, setTab] = useState("");
+  const [showOlder, setShowOlder] = useState(false);
+  const [olderCount, setOlderCount] = useState(OLDER_STEP);
   const [editing, setEditing] = useState<Partial<PostRow> | null>(null);
   const posts = useQuery({
     queryKey: ["posts", location, tab],
@@ -35,52 +53,71 @@ export default function PostsPage() {
   });
   const approve = useMutation({ mutationFn: (id: string) => api(`/api/posts/${id}/approve`, { body: {} }), onSuccess: () => qc.invalidateQueries({ queryKey: ["posts"] }) });
 
+  const { waiting, coming, recent, older } = splitPosts(posts.data ?? []);
+  const current = [{ title: "Needs you", items: waiting }, { title: "Coming up", items: coming }, { title: `Last ${RECENT_DAYS} days`, items: recent }].filter((x) => x.items.length);
+  const shown = [...current, ...(showOlder ? [{ title: "Older", items: older.slice(0, olderCount) }] : [])];
+
+  const card = (p: PostRow) => (
+    <button key={p.id} className="py-3 flex gap-3 text-left" onClick={() => setEditing(p)}>
+      {p.image_id && <img src={`/media/${p.image_id}`} alt="" loading="lazy" className="w-14 h-14 rounded-lg object-cover shrink-0" />}
+      <div className="min-w-0 flex-1 flex flex-col gap-1">
+        <div className="flex items-start justify-between gap-2"><b className="leading-tight">{p.title}</b><Status value={p.status} /></div>
+        <div className="text-xs text-muted">{fmtDateTime(p.publish_at)} · {locName(lookups, p.location_id)}</div>
+        <div className="flex flex-wrap gap-1">{p.channels.map((c) => <span key={c} className="chip text-[10px]">{channelName(c)}</span>)}</div>
+        {p.status === "pending_approval" && can(me, "approve", p.location_id) &&
+          <span className="btn-green px-3 py-1 self-start" onClick={(e) => { e.stopPropagation(); approve.mutate(p.id); }}><Check size={14} />Approve</span>}
+      </div>
+    </button>
+  );
+  const row = (p: PostRow) => (
+    <tr key={p.id} className="hover:bg-plum-50/50 cursor-pointer" onClick={() => setEditing(p)}>
+      <td className="td whitespace-nowrap">{fmtDateTime(p.publish_at)}</td>
+      <td className="td"><div className="flex items-center gap-3">
+        {p.image_id && <img src={`/media/${p.image_id}`} alt="" loading="lazy" className="w-10 h-10 rounded-lg object-cover" />}
+        <div><div className="font-bold">{p.title}</div>{SOURCE[p.source] && <span className="chip text-[10px]">{SOURCE[p.source]}</span>}</div></div></td>
+      <td className="td text-muted">{locName(lookups, p.location_id)}</td>
+      <td className="td"><div className="flex flex-wrap gap-1">{p.channels.map((c) => {
+        const d = p.deliveries.find((x) => x.channel === c);
+        return <span key={c} title={d?.detail ?? ""} className={`chip ${d ? ({ sent: "bg-leaf-soft text-leaf", failed: "bg-rose-soft text-rose", manual: "bg-gold-soft text-gold-dark" } as any)[d.status] ?? "" : ""}`}>{channelName(c)}</span>;
+      })}</div></td>
+      <td className="td"><Status value={p.status} /></td>
+      <td className="td" onClick={(e) => e.stopPropagation()}>
+        {p.status === "pending_approval" && can(me, "approve", p.location_id) &&
+          <button className="btn-green px-3 py-1" onClick={() => approve.mutate(p.id)}><Check size={14} />Approve</button>}
+      </td>
+    </tr>
+  );
+
   return (
     <Page title="Posts" subtitle="Write once, choose where it goes: website, WhatsApp and social media."
       actions={<button className="btn-primary" onClick={() => setEditing({})}><Plus size={16} />New post</button>}>
       <div className="flex flex-wrap gap-2">
-        {TABS.map(([k, label]) => <button key={k} onClick={() => setTab(k)} className={`chip px-3 py-1 text-sm ${tab === k ? "bg-plum-500 text-white" : ""}`}>{label}</button>)}
+        {TABS.map(([k, label]) => <button key={k} onClick={() => { setTab(k); setShowOlder(false); }} className={`chip px-3 py-1 text-sm ${tab === k ? "bg-plum-500 text-white" : ""}`}>{label}</button>)}
       </div>
       <div className="card overflow-x-auto">
-        {posts.data?.length === 0 ? <Empty>No posts here yet.</Empty> : (
+        <ErrorNote error={posts.error ?? approve.error} />
+        {posts.data?.length === 0 ? <Empty>No posts here yet.</Empty> : posts.data && (
           <>
-          <div className="md:hidden flex flex-col divide-y divide-plum-50">
-            {posts.data?.map((p) => (
-              <button key={p.id} className="py-3 flex gap-3 text-left" onClick={() => setEditing(p)}>
-                {p.image_id && <img src={`/media/${p.image_id}`} alt="" className="w-14 h-14 rounded-lg object-cover shrink-0" />}
-                <div className="min-w-0 flex-1 flex flex-col gap-1">
-                  <div className="flex items-start justify-between gap-2"><b className="leading-tight">{p.title}</b><Status value={p.status} /></div>
-                  <div className="text-xs text-muted">{fmtDateTime(p.publish_at)} · {locName(lookups, p.location_id)}</div>
-                  <div className="flex flex-wrap gap-1">{p.channels.map((c) => <span key={c} className="chip text-[10px]">{channelName(c)}</span>)}</div>
-                  {p.status === "pending_approval" && can(me, "approve", p.location_id) &&
-                    <span className="btn-green px-3 py-1 self-start" onClick={(e) => { e.stopPropagation(); approve.mutate(p.id); }}><Check size={14} />Approve</span>}
-                </div>
-              </button>
+          {current.length === 0 && <Empty>Nothing new in the last {RECENT_DAYS} days.</Empty>}
+          <div className="md:hidden flex flex-col">
+            {shown.map((sec) => (
+              <section key={sec.title}>
+                <h3 className="text-[11px] font-bold uppercase tracking-wide text-plum-500 pt-3">{sec.title}</h3>
+                <div className="flex flex-col divide-y divide-plum-50">{sec.items.map(card)}</div>
+              </section>
             ))}
           </div>
-          <table className="w-full hidden md:table">
+          {shown.length > 0 && <table className="w-full hidden md:table">
             <thead><tr><th className="th">When</th><th className="th">Post</th><th className="th">For</th><th className="th">Channels</th><th className="th">Status</th><th className="th"></th></tr></thead>
-            <tbody>
-              {posts.data?.map((p) => (
-                <tr key={p.id} className="hover:bg-plum-50/50 cursor-pointer" onClick={() => setEditing(p)}>
-                  <td className="td whitespace-nowrap">{fmtDateTime(p.publish_at)}</td>
-                  <td className="td"><div className="flex items-center gap-3">
-                    {p.image_id && <img src={`/media/${p.image_id}`} alt="" className="w-10 h-10 rounded-lg object-cover" />}
-                    <div><div className="font-bold">{p.title}</div>{SOURCE[p.source] && <span className="chip text-[10px]">{SOURCE[p.source]}</span>}</div></div></td>
-                  <td className="td text-muted">{locName(lookups, p.location_id)}</td>
-                  <td className="td"><div className="flex flex-wrap gap-1">{p.channels.map((c) => {
-                    const d = p.deliveries.find((x) => x.channel === c);
-                    return <span key={c} title={d?.detail ?? ""} className={`chip ${d ? ({ sent: "bg-leaf-soft text-leaf", failed: "bg-rose-soft text-rose", manual: "bg-gold-soft text-gold-dark" } as any)[d.status] ?? "" : ""}`}>{channelName(c)}</span>;
-                  })}</div></td>
-                  <td className="td"><Status value={p.status} /></td>
-                  <td className="td" onClick={(e) => e.stopPropagation()}>
-                    {p.status === "pending_approval" && can(me, "approve", p.location_id) &&
-                      <button className="btn-green px-3 py-1" onClick={() => approve.mutate(p.id)}><Check size={14} />Approve</button>}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+            {shown.map((sec) => (
+              <tbody key={sec.title}>
+                <tr><th colSpan={6} scope="colgroup" className="text-left text-[11px] font-bold uppercase tracking-wide text-plum-500 px-3 pt-4 pb-1">{sec.title}</th></tr>
+                {sec.items.map(row)}
+              </tbody>
+            ))}
+          </table>}
+          {showOlder && older.length > olderCount && <button className="btn-outline px-3 py-1.5 mx-auto mt-3 flex" onClick={() => setOlderCount(olderCount + OLDER_STEP)}>Show {Math.min(OLDER_STEP, older.length - olderCount)} more</button>}
+          {older.length > 0 && <div className="mt-2 border-t border-plum-50 pt-1"><FoldButton open={showOlder} onToggle={() => { setShowOlder(!showOlder); setOlderCount(OLDER_STEP); }} label="older posts" count={older.length} /></div>}
           </>
         )}
       </div>

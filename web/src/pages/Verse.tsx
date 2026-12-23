@@ -3,7 +3,7 @@ import { BookOpen, Check, Download, RefreshCw, Send, X } from "lucide-react";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../api";
-import { Checkboxes, Empty, ErrorNote, Field, fmtDate, fmtDateTime, Modal, Page, Status, channelName } from "../ui";
+import { Checkboxes, Empty, ErrorNote, Field, fmtDate, fmtDateTime, FoldButton, Modal, Page, Status, channelName } from "../ui";
 import { describeDays } from "../days";
 
 interface Verse { id: string; week_of: string; series: string; reference: string; verse_text: string; lesson_title: string | null; source_url: string | null; status: string; image_id: string | null; publish_at?: string | null; send_times?: string[]; sent_channels?: string[] }
@@ -33,6 +33,8 @@ export default function VersePage() {
   const [manual, setManual] = useState({ reference: "", verse_text: "", series: "Bible Study" });
   const add = useMutation({ mutationFn: () => api("/api/verses", { body: manual }), onSuccess: () => { setManual({ ...manual, reference: "", verse_text: "" }); refresh(); } });
   const w = week.data;
+  const earlier = (history.data ?? []).filter((v) => v.week_of.slice(0, 10) !== w?.week).slice(0, 40);
+  const [showEarlier, setShowEarlier] = useState(false);
 
   return (
     <Page title="Memory verse"
@@ -105,12 +107,13 @@ export default function VersePage() {
         </div>
         <div className="card overflow-x-auto">
           <h3 className="font-bold text-lg text-plum mb-2">Previous weeks</h3>
-          <table className="w-full"><tbody>
-            {history.data?.filter((v) => v.week_of.slice(0, 10) !== w?.week).slice(0, 40).map((v) => (
+          {showEarlier && <table className="w-full"><tbody>
+            {earlier.map((v) => (
               <tr key={v.id}><td className="td w-36">{fmtDate(v.week_of)}</td><td className="td">{v.series}</td><td className="td font-bold">{v.reference}</td><td className="td"><Status value={v.status} /></td></tr>
             ))}
-          </tbody></table>
-          {history.data && !history.data.some((v) => v.week_of.slice(0, 10) !== w?.week) && <Empty>Earlier weeks' verses will be listed here.</Empty>}
+          </tbody></table>}
+          {earlier.length > 0 && <FoldButton open={showEarlier} onToggle={() => setShowEarlier(!showEarlier)} label="earlier verses" count={earlier.length} />}
+          {history.data && earlier.length === 0 && <Empty>Earlier weeks' verses will be listed here.</Empty>}
         </div>
       </div>
     </Page>
