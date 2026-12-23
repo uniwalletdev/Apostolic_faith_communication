@@ -4,7 +4,7 @@ import { useState } from "react";
 import { api, can } from "../api";
 import { locName, useApp, useEditableLocations } from "../App";
 import { Link } from "react-router-dom";
-import { channelName, Checkboxes, copy, Empty, ErrorNote, Field, fmtDateTime, Modal, Page } from "../ui";
+import { FoldButton, channelName, Checkboxes, copy, Empty, ErrorNote, Field, fmtDateTime, Modal, Page } from "../ui";
 import { describeDays } from "../days";
 
 interface EventRow {
@@ -65,6 +65,11 @@ export default function SchedulePage() {
   const liveSet = useQuery({ queryKey: ["setting", "live_alerts"], queryFn: () => api<any>("/api/settings/live_alerts") });
   const [editing, setEditing] = useState<Partial<EventRow> | null>(null);
   const [weeks, setWeeks] = useState(1);
+  const [showPast, setShowPast] = useState(false);
+  // One-off events that are over fold away. Paused ones stay in view so they can be resumed.
+  const isPast = (e: EventRow) => !e.next_at && e.status !== "paused";
+  const past = (events.data ?? []).filter(isPast);
+  const listed = [...(events.data ?? []).filter((e) => !isPast(e)).sort((a, b) => (a.next_at ? new Date(a.next_at).getTime() : Infinity) - (b.next_at ? new Date(b.next_at).getTime() : Infinity)), ...(showPast ? past : [])];
   // Everything going out in the next 3 weeks: meetings plus scheduled posts (memory verses, clips, announcements).
   const horizon = Date.now() + 21 * 86_400_000;
   const coming: { at: string; title: string; kind: keyof typeof KINDS }[] = [
@@ -80,11 +85,11 @@ export default function SchedulePage() {
     <Page title="Schedule" subtitle="Meetings and everything that goes out automatically. National events appear in every location."
       actions={<button className="btn-primary" onClick={() => setEditing({})}><Plus size={16} />New event</button>}>
       <div className="grid grid-cols-1 xl:grid-cols-[1.8fr_1fr] gap-3">
-        <div className="card overflow-x-auto">
+        <div className="card self-start overflow-x-auto">
           {events.data?.length === 0 ? <Empty>No events yet. Add morning prayer, Bible study or Sunday service to get started.</Empty> : (
             <>
             <div className="md:hidden flex flex-col divide-y divide-plum-50">
-              {events.data?.map((e) => (
+              {listed.map((e) => (
                 <div key={e.id} className={`py-3 flex items-start justify-between gap-3 ${e.status === "paused" ? "opacity-50" : ""}`}>
                   <div className="min-w-0 flex flex-col gap-1">
                     <b>{e.title}</b>
@@ -99,7 +104,7 @@ export default function SchedulePage() {
             <table className="w-full hidden md:table">
               <thead><tr><th className="th">Event</th><th className="th">How often</th><th className="th">Next</th><th className="th">Sends to</th><th className="th"></th></tr></thead>
               <tbody>
-                {events.data?.map((e) => (
+                {listed.map((e) => (
                   <tr key={e.id} className={e.status === "paused" ? "opacity-50" : ""}>
                     <td className="td"><div className="font-bold">{e.title}{e.status === "paused" && <span className="chip ml-2">Paused</span>}</div>
                       <div className="text-xs text-muted">{e.location_id ? locName(lookups, e.location_id) : "National"}</div></td>
@@ -111,6 +116,8 @@ export default function SchedulePage() {
                 ))}
               </tbody>
             </table>
+            {events.data && listed.length === 0 && <Empty>No meetings coming up.</Empty>}
+            {past.length > 0 && <FoldButton open={showPast} onToggle={() => setShowPast(!showPast)} label="past events" count={past.length} />}
             </>
           )}
         </div>

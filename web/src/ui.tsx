@@ -103,6 +103,16 @@ export function Empty({ children }: { children: ReactNode }) {
   return <div className="text-center text-muted py-6 text-sm">{children}</div>;
 }
 
+/** A quiet button that unfolds older items, so pages open on what is current. */
+export function FoldButton({ open, onToggle, label, count }: { open: boolean; onToggle: () => void; label: string; count: number }) {
+  return (
+    <button type="button" aria-expanded={open} onClick={onToggle}
+      className="w-full flex items-center justify-center gap-2 rounded-lg px-3 py-2.5 text-sm font-bold text-plum-500 hover:bg-plum-50 transition">
+      {open ? `Hide ${label}` : `Show ${label} (${count})`}<span aria-hidden className={`transition-transform ${open ? "rotate-180" : ""}`}>▾</span>
+    </button>
+  );
+}
+
 export function ErrorNote({ error }: { error: unknown }) {
   if (!error) return null;
   return <div className="rounded-lg bg-rose-soft text-rose px-3 py-2 text-sm font-bold">{(error as Error).message}</div>;
