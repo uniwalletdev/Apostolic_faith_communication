@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { occurrences } from "../lib/recurrence.js";
 import { friendlyTime, toWallTime } from "../lib/time.js";
 import { renderMeetingCard } from "../modules/meetingCard.js";
-import { importThisWeek, normaliseVerseSettings } from "../modules/sundaySchool.js";
+import { connectedVerseChannels, importThisWeek, normaliseVerseSettings } from "../modules/sundaySchool.js";
 import { unpublishWebsitePost } from "../channels/wordpress.js";
 import { findConnection, moduleEnabled } from "./connections.js";
 import { MAX_ATTEMPTS, publishPost, type Deps } from "./publish.js";
@@ -45,7 +45,18 @@ const STEPS: Record<string, (d: Deps, now: Date) => Promise<number | string>> = 
 };
 
 async function publishDue(deps: Deps, now: Date): Promise<number> {
-  const due = (await deps.db.query(`select id from posts where status = 'scheduled' and publish_at <= $1 order by publish_at limit 25`, [now])).rows;
+  const due = (await deps.db.query(`select id, source from posts where status = 'scheduled' and publish_at <= $1 order by publish_at limit 25`, [now])).rows;
+  if (due.some((p) => p.source === "memory_verse") && normaliseVerseSettings(await getSetting(deps, "memory_verse", {})).all_connected) {
+    // Decided at sending time, so a channel connected after approval is included.
+    const extra = await connectedVerseChannels(deps.db);
+    await deps.db.query(
+      `update posts set channels = channels || array(select c from unnest($2::text[]) c where not (c = any(channels))
+          and not exists (select 1 from deliveries d join posts x on x.id = d.post_id
+                           where x.source = 'memory_verse' and x.source_ref = posts.source_ref and d.channel = c and d.status = 'sent' and d.updated_at > $3::timestamptz - interval '20 hours'))
+        where id = any($1::uuid[]) and source = 'memory_verse'`,
+      [due.filter((p) => p.source === "memory_verse").map((p) => p.id), extra, now],
+    );
+  }
   for (const p of due) await publishPost(deps, p.id);
   return due.length;
 }
@@ -93,8 +104,8 @@ export async function createEventReminders(deps: Deps, now: Date): Promise<numbe
         if (!run.rowCount) continue;
         const body = [reminderText(ev.title, occ.start, ev.timezone, offset, now), ev.description ?? ""].filter(Boolean).join("\n\n");
         const buttons = ev.join_url
-          ? [{ id: `JOIN_EVENT:${ev.id}`, title: "✅ Join" }, { id: "PRAY", title: "🙏 Prayer request" }, { id: "AMEN", title: "💛 Amen" }]
-          : [{ id: "PRAY", title: "🙏 Prayer request" }, { id: "AMEN", title: "💛 Amen" }];
+          ? [{ id: `JOIN_EVENT:${ev.id}`, title: "✅ Join" }, { id: "AMEN", title: "🙏 Amen" }]
+          : [{ id: "AMEN", title: "🙏 Amen" }];
         const imageId = await meetingCard(deps, ev, occ.start);
         const post = await deps.db.query(
           `insert into posts (location_id, title, body, link_url, channels, audience_lists, status, publish_at, source, source_ref, whatsapp_buttons, image_id)

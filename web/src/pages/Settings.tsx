@@ -34,6 +34,8 @@ export default function SettingsPage() {
             <div className="flex flex-wrap items-end justify-between gap-3">
               <p className="text-sm text-muted max-w-2xl">Each group's Key Verse comes from this week's Sunday School lesson on apostolicfaith.org.uk. Pick the days it goes out: the first post introduces the verse, the others are short reminders.</p>
               <Field label="Check the website every (hours)"><input className="input w-24" type="number" min={1} max={168} value={v.check_every_hours} onChange={(e) => setV({ ...v, check_every_hours: Number(e.target.value) })} /></Field>
+              <label className="flex items-start gap-2 text-sm max-w-md"><input type="checkbox" className="mt-1" checked={!!v.all_connected} onChange={(e) => setV({ ...v, all_connected: e.target.checked })} />
+                <span><b>Send verses to every connected channel</b><br /><span className="text-muted">Includes channels you connect later, for every age group.</span></span></label>
             </div>
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
               {v.groups.map((g: any, i: number) => {

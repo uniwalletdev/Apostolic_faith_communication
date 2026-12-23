@@ -1,4 +1,4 @@
-// WhatsApp rules: the church may message a member free of charge, with any
+// WhatsApp rules: the church may message a member with any
 // content, for 24 hours after that member last messaged the church.
 
 const DAY_MS = 24 * 60 * 60 * 1000;

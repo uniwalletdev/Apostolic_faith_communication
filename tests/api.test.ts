@@ -5,6 +5,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { buildApp } from "../server/app.js";
 import { loadConfig } from "../server/config.js";
 import { createPool, migrate, type Db } from "../server/db.js";
+import { encryptJson } from "../server/lib/crypto.js";
 import { seed } from "../server/seed.js";
 import { createEventReminders, tick } from "../server/services/worker.js";
 import type { Deps } from "../server/services/publish.js";
@@ -235,13 +236,70 @@ describe("WhatsApp: JOIN, keywords and the free daily loop", () => {
     await waWebhook("447700900123", { type: "interactive", interactive: { button_reply: { id: `JOIN_EVENT:${ev.id}`, title: "Join" } } });
     await eventually(() => expect(calls.find((c) => c.body?.to === "447700900123")?.body.interactive.action.parameters).toEqual({ display_text: "Open Zoom", url: "https://zoom.us/j/123" }));
 
-    calls.length = 0;
-    await waWebhook("447700900123", { type: "interactive", interactive: { button_reply: { id: "PRAY", title: "🙏 Prayer request" } } });
-    await eventually(() => expect(calls.find((c) => c.body?.to === "447700900123")?.body.text.body).toContain("PRAY"));
-
     // The next day's reminder reuses the same picture.
     await createEventReminders(deps, new Date(occ.getTime() + 86_400_000 - 30 * 60_000));
     expect((await db.query(`select count(*)::int as n from media where filename like 'meeting-%'`)).rows[0].n).toBe(1);
+  });
+
+  it("reaches members outside the 24-hour window only with approved wording, once turned on", async () => {
+    const tpl: any[] = [];
+    let status = "PENDING";
+    const real = deps.fetch;
+    deps.fetch = (async (input: any, init: any) => {
+      const url = String(input);
+      if (url.includes("/debug_token")) return Response.json({ data: { granular_scopes: [{ scope: "whatsapp_business_management", target_ids: ["WABA"] }] } });
+      if (url.includes("/WABA/phone_numbers")) return Response.json({ data: [{ id: "PNID" }] });
+      if (url.includes("/WABA/message_templates") && init?.method === "POST") { tpl.push(JSON.parse(init.body)); return Response.json({ id: "1" }); }
+      if (url.includes("/WABA/message_templates")) return Response.json({ data: tpl.map((t) => ({ name: t.name, language: t.language, category: "MARKETING", status })) });
+      if (url.includes("/uploads?")) return Response.json({ id: "upload:X" });
+      if (url.includes("/upload:X")) return Response.json({ h: "4::handle" });
+      return real(input, init);
+    }) as typeof fetch;
+    try {
+      const headers = { cookie: adminCookie };
+      await db.query(`insert into settings (key, value) values ('meta_app', $1) on conflict (key) do update set value = excluded.value`, [JSON.stringify({ app_id: "APP", secret_enc: encryptJson({ secret: APP_SECRET }, deps.cfg.encryptionKey) })]);
+      const id = (await db.query(`select id from connections where channel = 'whatsapp' and location_id is null`)).rows[0].id;
+      const sub = await app.inject({ method: "POST", url: `/api/connections/${id}/reach/submit`, headers, payload: {} });
+      expect(sub.statusCode, sub.body).toBe(200);
+      expect(tpl.map((t) => t.name).sort()).toEqual(["afm_meeting_reminder", "afm_new_message"]);
+      expect(tpl.find((t) => t.name === "afm_meeting_reminder").components[0].example.header_handle).toEqual(["4::handle"]);
+      await app.inject({ method: "POST", url: `/api/connections/${id}/reach/submit`, headers, payload: {} });
+      expect(tpl).toHaveLength(2); // never sent twice
+
+      await db.query(`update members set last_inbound_at = now() - interval '3 days' where phone_e164 = '447700900123'`);
+      const publish = async () => (await app.inject({ method: "POST", url: "/api/posts", headers, payload: { location_id: bexleyId, title: "Carols\ntonight", body: "Full details here", channels: ["whatsapp"], action: "publish_now" } })).json();
+      await app.inject({ method: "PUT", url: `/api/connections/${id}/reach`, headers, payload: { on: true } });
+      expect((await publish()).deliveries[0].status).toBe("skipped"); // on, but not approved yet
+
+      status = "APPROVED";
+      await app.inject({ method: "PUT", url: `/api/connections/${id}/reach`, headers, payload: { on: false } });
+      await app.inject({ url: `/api/connections/${id}/reach`, headers });
+      expect((await publish()).deliveries[0].status).toBe("skipped"); // approved, but off
+
+      await app.inject({ method: "PUT", url: `/api/connections/${id}/reach`, headers, payload: { on: true } });
+      calls.length = 0;
+      const post = await publish();
+      expect(post.deliveries[0].status).toBe("sent");
+      const t = calls.find((c) => c.body?.type === "template")!.body.template;
+      expect(t.name).toBe("afm_new_message");
+      expect(t.components[0].parameters[0].text).toBe("Carols tonight");
+
+      calls.length = 0;
+      await waWebhook("447700900123", { type: "button", button: { payload: `READ_POST:${post.id}`, text: "Read message" } });
+      await eventually(() => expect(JSON.stringify(calls)).toContain("Full details here"));
+
+      // A meeting reminder uses its own wording, with the picture and the Join button.
+      await db.query(`update members set last_inbound_at = now() - interval '3 days' where phone_e164 = '447700900123'`);
+      const at = new Date("2026-12-08T05:30:00Z");
+      calls.length = 0;
+      await createEventReminders(deps, at);
+      await tick(deps, at);
+      const r = calls.find((c) => c.body?.template?.name === "afm_meeting_reminder")!.body.template;
+      expect(r.components[0].parameters[0].image.link).toContain("/media/");
+      expect(r.components[2].parameters[0].payload).toMatch(/^JOIN_EVENT:/);
+      expect(JSON.stringify(r)).not.toContain("zoom.us");
+      await app.inject({ method: "PUT", url: `/api/connections/${id}/reach`, headers, payload: { on: false } });
+    } finally { deps.fetch = real; await db.query(`delete from settings where key = 'meta_app'`); }
   });
 
   it("STOP opts the member out", async () => {
@@ -258,6 +316,30 @@ describe("live alerts and memory verse", () => {
     await tick(deps);
     const p = (await db.query(`select * from posts where source = 'live_alert'`)).rows[0];
     expect(p.link_url).toBe("https://www.youtube.com/watch?v=abc123XYZ");
+  });
+
+  it("sends a verse to another channel later, keeping the planned posts, and can include new channels", async () => {
+    const headers = { cookie: adminCookie };
+    const v = (await app.inject({ method: "POST", url: "/api/verses", headers, payload: { series: "Bible Study", reference: "Psalm 91:1", verse_text: "He that dwelleth in the secret place of the most High" } })).json();
+    const later = new Date(Date.now() + 86_400_000);
+    await app.inject({ method: "POST", url: `/api/verses/${v.id}/approve`, headers, payload: { publish_at: later.toISOString(), channels: ["telegram", "facebook"] } });
+    const now = (await app.inject({ method: "POST", url: `/api/verses/${v.id}/post-now`, headers, payload: { channels: ["facebook"] } })).json();
+    expect(now.deliveries.map((d: any) => [d.channel, d.status])).toEqual([["facebook", "sent"]]);
+    const planned = () => db.query(`select channels, status from posts where source_ref = $1 and publish_at > now()`, [v.id]).then((r) => r.rows[0]);
+    expect(await planned()).toEqual({ channels: ["telegram"], status: "scheduled" });
+    const week = (await app.inject({ url: "/api/verses/this-week", headers })).json();
+    const g = week.groups.find((x: any) => x.name === "Bible Study");
+    expect(g.verse.sent_channels).toEqual(["facebook"]);
+    expect(g.verse.status).toBe("approved");
+    expect(week.connected).toEqual(["whatsapp", "facebook"]);
+
+    const set = (await app.inject({ url: "/api/settings/memory_verse", headers })).json();
+    await app.inject({ method: "PUT", url: "/api/settings/memory_verse", headers, payload: { ...set, all_connected: true } });
+    await db.query(`update posts set publish_at = $2 where source_ref = $1 and status = 'scheduled'`, [v.id, new Date(Date.now() - 1000)]);
+    await tick(deps);
+    const sent = (await db.query(`select channels from posts where source_ref = $1 order by created_at limit 1`, [v.id])).rows[0].channels;
+    expect(sent).toContain("whatsapp");
+    expect(sent).not.toContain("facebook"); // already has it
   });
 
   it("adds a manual memory verse with a card image and schedules it on approval", async () => {

@@ -79,8 +79,10 @@ intended and restricted to logged-in administrators.
    webhook itself. Without saved Meta app keys, also enter the App secret and set the webhook as AFM Connect shows.
 6. Send `JOIN BEXLEY` from your phone to test.
 
-AFM Connect only sends inside the free 24-hour window. Paid "template" messages are not used, so there are no
-WhatsApp charges.
+**Who receives messages.** WhatsApp only allows free wording to people who wrote in the last 24 hours. To reach everyone
+else who agreed to messages, press **Reach everyone** on the WhatsApp card, send the wording to Meta for approval, and
+tick the box once it is approved. Meta charges per message for these, and since 1 October 2026 also for messages inside
+the 24 hours, so add a payment method in WhatsApp Manager.
 
 ## Facebook Page and Instagram
 

@@ -26,7 +26,7 @@ export default function MembersPage() {
   const counts = (s: string) => members.data?.filter((m) => m.state === s).length ?? 0;
 
   return (
-    <Page title="Members" subtitle="People who joined on WhatsApp. Active = tapped in the last 24 hours, so today's message reaches them free."
+    <Page title="Members" subtitle="People who joined on WhatsApp. Active = wrote or tapped in the last 24 hours. Others are reached only if “Reach everyone” is on (Connections › WhatsApp)."
       actions={<>
         <button className="btn-outline" onClick={() => copy(joinUrl)} title={joinUrl}><Copy size={16} />Copy JOIN link for {loc.name}</button>
         <button className="btn-outline" onClick={() => setImporting(true)}><Upload size={16} />Import from Excel / CSV</button>
@@ -68,7 +68,7 @@ export default function MembersPage() {
                   <td className="td font-mono text-xs">+{m.phone_e164}</td>
                   <td className="td">{m.location_name ?? "–"}</td>
                   <td className="td"><div className="flex flex-wrap gap-1">{m.lists.map((l) => <span key={l} className="chip">{lookups.lists.find((x) => x.key === l)?.name ?? l}</span>)}</div></td>
-                  <td className="td"><Status value={m.state} />{m.state === "active" && <div className="text-[11px] text-muted">free until {fmtDateTime(m.window_closes_at)}</div>}</td>
+                  <td className="td"><Status value={m.state} />{m.state === "active" && <div className="text-[11px] text-muted">until {fmtDateTime(m.window_closes_at)}</div>}</td>
                   <td className="td text-xs text-muted">{fmtDate(m.consent_at)}<br />{m.consent_source?.replace("_", " ")}</td>
                   <td className="td whitespace-nowrap">
                     {m.state !== "opted_out" && <button className="btn-outline px-2 py-1 mr-1" title="Stop messages" onClick={() => optOut.mutate(m.id)}><UserX size={14} /></button>}

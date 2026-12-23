@@ -113,7 +113,7 @@ ready to send. Members can send:
 Anything else is ordinary conversation. AFM Connect does not answer it; the pastor replies as normal.
 
 **Why "Active" and "Lapsed"?** WhatsApp lets the church message someone free for 24 hours after they last messaged
-or tapped. *Active* members tapped recently, so today's message reaches them free. *Lapsed* members still get phone
+or tapped. *Active* members wrote or tapped in the last 24 hours, so they get the full message. *Lapsed* members still get phone
 calendar alerts and group posts, and come back by tapping or sending AMEN.
 
 ## Members

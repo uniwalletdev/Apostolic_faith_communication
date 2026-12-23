@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { CheckCircle2, ExternalLink, Facebook, Globe, Instagram, KeyRound, LoaderCircle, Mail, MessageCircle, Music2, Send, Settings2, Trash2, Twitter, Youtube } from "lucide-react";
+import { CheckCircle2, ExternalLink, Facebook, Globe, Instagram, KeyRound, LoaderCircle, Mail, MessageCircle, Music2, Send, Settings2, Trash2, Twitter, Users, Youtube } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { useSearchParams } from "react-router-dom";
 import { api, type ChannelInfo, type FieldSpec } from "../api";
@@ -30,6 +30,7 @@ export default function ConnectionsPage() {
   const conns = useQuery({ queryKey: ["connections"], queryFn: () => api<Conn[]>("/api/connections") });
   const options = useQuery({ queryKey: ["connect-options"], queryFn: () => api<Options>("/api/connect/options") });
   const [wizard, setWizard] = useState<string | null>(null);
+  const [reach, setReach] = useState<Conn | null>(null);
   const [manual, setManual] = useState<ChannelInfo | null>(null);
   const [params, setParams] = useSearchParams();
   const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
@@ -84,6 +85,7 @@ export default function ConnectionsPage() {
                   <button className={c ? "btn-outline px-3 py-1" : inherited ? "btn-outline px-3 py-1" : "btn-primary px-3.5 py-1.5"} title={inherited ? `Only if ${scopeName} has its own account` : undefined} onClick={() => setWizard(ch.key === "instagram" ? "facebook" : ch.key)}>{c ? "Reconnect" : "Connect"}</button>
                   {c && <button className="btn-outline px-3 py-1" onClick={() => test.mutate(c.id)} disabled={test.isPending}><CheckCircle2 size={14} />Test</button>}
                   {c && <button className="btn-danger px-2.5 py-1" title="Disconnect" onClick={() => confirm(`Disconnect ${ch.label}?`) && remove.mutate(c.id)}><Trash2 size={14} /></button>}
+                  {c && ch.key === "whatsapp" && <button className="btn-outline px-3 py-1" onClick={() => setReach(c)}><Users size={14} />Reach everyone</button>}
                   <button className="ml-auto text-xs text-muted underline" onClick={() => setManual(ch)}>By hand</button>
                 </div>
               )}
@@ -101,6 +103,7 @@ export default function ConnectionsPage() {
       {wizard === "telegram" && <TelegramWizard scope={scope} onClose={() => setWizard(null)} onDone={done} />}
       {(wizard === "youtube" || wizard === "tiktok" || wizard === "x") && <SocialWizard provider={wizard} scope={scope} options={options.data} onClose={() => setWizard(null)} />}
       {wizard === "email" && <EmailWizard scope={scope} onClose={() => setWizard(null)} onDone={done} />}
+      {reach && <ReachModal conn={reach} onClose={() => setReach(null)} />}
       {pick && <PickPage id={pick} onClose={() => setParams({}, { replace: true })} onDone={(t) => { setParams({}, { replace: true }); done(t); }} />}
       {manual && <ManualForm channel={manual} scope={scope} existing={inScope(manual.key)} metaOk={!!options.data?.meta} onClose={() => setManual(null)} onSaved={(note) => done(note || `${manual.label} details saved.`)} />}
     </Page>
@@ -261,6 +264,52 @@ function WhatsAppWizard({ scope, options, onClose, onDone, onManual }: { scope: 
           <div className="rounded-xl bg-gold-soft text-gold-dark text-sm p-3">One-click WhatsApp needs a one-time setup by whoever installed AFM Connect (see the note at the bottom of this page). Until then you can <button className="underline font-bold" onClick={onManual}>enter the details by hand</button>.</div>
         )}
         <ErrorNote error={error} />
+      </div>
+    </Modal>
+  );
+}
+
+// ---------------------------------------------------------------- WhatsApp: reach everyone
+
+interface ReachInfo { waba_id?: string; on?: boolean; error?: string; templates?: Record<string, { status: string; category?: string; reason?: string }>; wording: Record<string, { body: string; example: string; buttons: string[]; picture: boolean }> }
+const REACH_NAMES: Record<string, string> = { reminder: "Meeting reminders", message: "All other posts" };
+const REACH_STATUS: Record<string, string> = { APPROVED: "Approved", PENDING: "Waiting for Meta", REJECTED: "Rejected by Meta", PAUSED: "Paused by Meta", DISABLED: "Disabled by Meta" };
+
+function ReachModal({ conn, onClose }: { conn: Conn; onClose: () => void }) {
+  const qc = useQueryClient();
+  const k = ["reach", conn.id];
+  const q = useQuery({ queryKey: k, queryFn: () => api<ReachInfo>(`/api/connections/${conn.id}/reach`) });
+  const [waba, setWaba] = useState("");
+  const set = (r: ReachInfo) => qc.setQueryData(k, r);
+  const submit = useMutation({ mutationFn: () => api<ReachInfo>(`/api/connections/${conn.id}/reach/submit`, { body: { waba_id: waba } }), onSuccess: set });
+  const toggle = useMutation({ mutationFn: (on: boolean) => api<ReachInfo>(`/api/connections/${conn.id}/reach`, { method: "PUT", body: { on } }), onSuccess: set });
+  const d = q.data;
+  const missing = d ? Object.keys(d.wording).filter((w) => !d.templates?.[w]) : [];
+  return (
+    <Modal title="Reach everyone on WhatsApp" onClose={onClose}>
+      <div className="flex flex-col gap-4 text-sm">
+        <p className="text-muted">WhatsApp only lets the church write freely to people who messaged in the last 24 hours. Everyone else who agreed to messages can still be reached with short wording approved by Meta. Tapping its button brings them the link or the full message.</p>
+        {q.isLoading && <p className="flex items-center gap-2 text-muted"><Spinner />Checking with Meta…</p>}
+        {d && Object.entries(d.wording).map(([w, t]) => {
+          const s = d.templates?.[w];
+          return (
+            <div key={w} className="rounded-xl border-2 border-plum-100 p-3 flex flex-col gap-2">
+              <div className="flex items-center justify-between gap-2"><b>{REACH_NAMES[w] ?? w}</b>
+                <span className={`chip ${s?.status === "APPROVED" ? "bg-leaf-soft text-leaf" : s?.status === "REJECTED" ? "bg-rose-soft text-rose" : "bg-gold-soft text-gold-dark"}`}>{s ? REACH_STATUS[s.status] ?? s.status : "Not sent to Meta"}</span></div>
+              <div className="whitespace-pre-line rounded-lg bg-plum-50 p-3 text-xs">{t.picture && "[picture card]\n\n"}{t.body.replace("{{1}}", t.example)}</div>
+              <div className="flex flex-wrap gap-1">{t.buttons.map((b) => <span key={b} className="chip">{b}</span>)}</div>
+              {s?.category && <div className="text-xs text-muted">Meta charges this as: {s.category.toLowerCase()}</div>}
+              {s?.reason && <div className="text-xs text-rose">{s.reason}</div>}
+            </div>
+          );
+        })}
+        {d && missing.length > 0 && <>
+          <Field label="WhatsApp Business Account ID (optional)" hint="Leave blank to find it automatically. It is next to the Phone number ID in the Meta app."><input className="input" value={waba} onChange={(e) => setWaba(e.target.value)} inputMode="numeric" /></Field>
+          <button className="btn-primary" onClick={() => submit.mutate()} disabled={submit.isPending}>{submit.isPending && <Spinner />}Send wording to Meta for approval</button>
+        </>}
+        {d && <label className="flex items-start gap-2"><input type="checkbox" className="mt-1" checked={!!d.on} disabled={toggle.isPending} onChange={(e) => toggle.mutate(e.target.checked)} />
+          <span><b>Reach everyone who agreed to messages</b><br /><span className="text-muted">Used once the wording is approved. Meta charges the church for every message, so a weekday reminder costs about 20 messages per person each month.</span></span></label>}
+        <ErrorNote error={q.error ?? submit.error ?? toggle.error ?? (d?.error ? new Error(d.error) : null)} />
       </div>
     </Modal>
   );

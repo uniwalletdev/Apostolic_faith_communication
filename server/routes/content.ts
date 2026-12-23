@@ -6,7 +6,7 @@ import { CHANNELS } from "../lib/format.js";
 import { describeRule, occurrences, presetToRule, validateRule, type RepeatPreset } from "../lib/recurrence.js";
 import { fromWallTime } from "../lib/time.js";
 import { weekOf } from "../modules/memoryVerse.js";
-import { groupForSeries, importThisWeek, makeGroupVerseImage, normaliseVerseSettings, scheduleVerse } from "../modules/sundaySchool.js";
+import { connectedVerseChannels, groupForSeries, importThisWeek, makeGroupVerseImage, normaliseVerseSettings, scheduleVerse } from "../modules/sundaySchool.js";
 import { publishPost, type Deps } from "../services/publish.js";
 import { audit, bind, nullableUuid, rowOr404, scopeFilter, user, uuid } from "./util.js";
 
@@ -261,11 +261,13 @@ export function contentRoutes(app: FastifyInstance, deps: Deps) {
     const rows = (await db.query(
       `select v.*, p.publish_at, p.status as post_status,
               coalesce((select json_agg(x.publish_at order by x.publish_at) from posts x
-                         where x.source = 'memory_verse' and x.source_ref = v.id::text and x.status in ('scheduled','publishing','published','partly_failed')), '[]') as send_times
+                         where x.source = 'memory_verse' and x.source_ref = v.id::text and x.status in ('scheduled','publishing','published','partly_failed')), '[]') as send_times,
+              coalesce((select json_agg(distinct d.channel) from deliveries d join posts x on x.id = d.post_id
+                         where x.source = 'memory_verse' and x.source_ref = v.id::text and d.status = 'sent'), '[]') as sent_channels
          from memory_verses v left join posts p on p.id = v.post_id where v.week_of = $1`, [week],
     )).rows;
     return {
-      week, check_every_hours: settings.check_every_hours,
+      week, check_every_hours: settings.check_every_hours, connected: await connectedVerseChannels(db),
       last_checked: (await db.query(`select value from settings where key = 'memory_verse_checked'`)).rows[0]?.value?.at ?? null,
       groups: settings.groups.map((g) => ({ ...g, verse: rows.find((r) => r.series === g.name) ?? null })),
       other: rows.filter((r) => !settings.groups.some((g) => g.name === r.series)),
@@ -315,10 +317,21 @@ export function contentRoutes(app: FastifyInstance, deps: Deps) {
     const u = await requireHq(req, "approve");
     const v = await rowOr404(deps, `select post_id, status from memory_verses where id = $1`, [id], "Verse");
     const b = z.object({ channels: channelList.optional() }).parse(req.body ?? {});
-    if (v.status === "approved") await cancelVersePosts(id);
+    // Sending to chosen channels leaves the planned posts for the other channels in place.
+    if (v.status === "approved") {
+      if (!b.channels) await cancelVersePosts(id);
+      else {
+        await db.query(
+          `update posts set channels = array(select c from unnest(channels) c where not (c = any($2::text[])))
+            where id = (select id from posts where source = 'memory_verse' and source_ref = $1 and status = 'scheduled' order by publish_at limit 1)`, [id, b.channels]);
+        await db.query(`update posts set status = 'cancelled' where source = 'memory_verse' and source_ref = $1 and status = 'scheduled' and cardinality(channels) = 0`, [id]);
+      }
+    }
     const r = await scheduleVerse(db, id, { userId: u.id, settings: await verseSettings(), publishAt: new Date(), channels: b.channels });
     const result = await publishPost(deps, r.postId);
-    await db.query(`update memory_verses set status = 'posted' where id = $1 and $2 <> 'failed'`, [id, result]);
+    const next = (await db.query(`select id from posts where source = 'memory_verse' and source_ref = $1 and status = 'scheduled' order by publish_at limit 1`, [id])).rows[0];
+    if (next) await db.query(`update memory_verses set status = 'approved', post_id = $2 where id = $1`, [id, next.id]);
+    else await db.query(`update memory_verses set status = 'posted' where id = $1 and $2 <> 'failed'`, [id, result]);
     await audit(deps, u, "post_now", "memory_verse", id, { result });
     const deliveries = (await db.query(`select channel, status, detail from deliveries where post_id = $1 order by channel`, [r.postId])).rows;
     return { result, post_id: r.postId, deliveries };
