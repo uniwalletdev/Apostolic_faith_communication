@@ -1,5 +1,7 @@
+import { createHash } from "node:crypto";
 import { occurrences } from "../lib/recurrence.js";
 import { friendlyTime, toWallTime } from "../lib/time.js";
+import { renderMeetingCard } from "../modules/meetingCard.js";
 import { importThisWeek, normaliseVerseSettings } from "../modules/sundaySchool.js";
 import { unpublishWebsitePost } from "../channels/wordpress.js";
 import { findConnection, moduleEnabled } from "./connections.js";
@@ -90,11 +92,14 @@ export async function createEventReminders(deps: Deps, now: Date): Promise<numbe
         );
         if (!run.rowCount) continue;
         const body = [reminderText(ev.title, occ.start, ev.timezone, offset, now), ev.description ?? ""].filter(Boolean).join("\n\n");
-        const buttons = ev.join_url ? [{ id: `JOIN_EVENT:${ev.id}`, title: "Join" }, { id: "AMEN", title: "Amen" }] : [{ id: "AMEN", title: "Amen" }];
+        const buttons = ev.join_url
+          ? [{ id: `JOIN_EVENT:${ev.id}`, title: "✅ Join" }, { id: "PRAY", title: "🙏 Prayer request" }, { id: "AMEN", title: "💛 Amen" }]
+          : [{ id: "PRAY", title: "🙏 Prayer request" }, { id: "AMEN", title: "💛 Amen" }];
+        const imageId = await meetingCard(deps, ev, occ.start);
         const post = await deps.db.query(
-          `insert into posts (location_id, title, body, link_url, channels, audience_lists, status, publish_at, source, source_ref, whatsapp_buttons)
-           values ($1,$2,$3,$4,$5,$6,'scheduled',$7,'event_reminder',$8,$9) returning id`,
-          [ev.location_id, ev.title, body, ev.join_url, channels, ev.audience_lists, now, `${ev.id}@${occ.start.toISOString()}`, JSON.stringify(buttons)],
+          `insert into posts (location_id, title, body, link_url, channels, audience_lists, status, publish_at, source, source_ref, whatsapp_buttons, image_id)
+           values ($1,$2,$3,$4,$5,$6,'scheduled',$7,'event_reminder',$8,$9,$10) returning id`,
+          [ev.location_id, ev.title, body, ev.join_url, channels, ev.audience_lists, now, `${ev.id}@${occ.start.toISOString()}`, JSON.stringify(buttons), imageId],
         );
         await deps.db.query(`update reminder_runs set post_id = $4 where event_id = $1 and occurrence_at = $2 and offset_minutes = $3`, [ev.id, occ.start, offset, post.rows[0].id]);
         created++;
@@ -102,6 +107,26 @@ export async function createEventReminders(deps: Deps, now: Date): Promise<numbe
     }
   }
   return created;
+}
+
+/** The picture for a meeting's reminders. Drawn once, then reused until the title or time changes. */
+async function meetingCard(deps: Deps, ev: any, start: Date): Promise<string | null> {
+  try {
+    const end = new Date(start.getTime() + (ev.duration_minutes ?? 60) * 60_000);
+    const input = {
+      title: ev.title as string, hour: toWallTime(start, ev.timezone).hour, online: !!ev.join_url,
+      time: `${friendlyTime(start, ev.timezone)} – ${friendlyTime(end, ev.timezone)}`,
+    };
+    const filename = `meeting-${createHash("sha256").update(JSON.stringify(input)).digest("hex").slice(0, 24)}.png`;
+    const old = (await deps.db.query(`select id from media where filename = $1 limit 1`, [filename])).rows[0];
+    if (old) return old.id;
+    const png = await renderMeetingCard(input);
+    return (await deps.db.query(`insert into media (filename, content_type, bytes, width, height) values ($1,'image/png',$2,1200,628) returning id`, [filename, png])).rows[0].id;
+  } catch (e) {
+    // A reminder without a picture is better than no reminder.
+    deps.log.error({ event: ev.id, err: (e as Error).message }, "meeting card failed");
+    return null;
+  }
 }
 
 async function getSetting<T>(deps: Deps, key: string, fallback: T): Promise<T> {

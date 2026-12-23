@@ -225,10 +225,23 @@ describe("WhatsApp: JOIN, keywords and the free daily loop", () => {
     expect(sent?.body.to).toBe("447700900123");
     const buttons = sent?.body.interactive.action.buttons;
     expect(buttons[0].reply.id).toBe(`JOIN_EVENT:${ev.id}`);
+    for (const b of buttons) expect([...b.reply.title].length).toBeLessThanOrEqual(20);
+    // The link only comes after tapping Join; the reminder has a picture instead.
+    expect(JSON.stringify(sent?.body)).not.toContain("zoom.us");
+    const card = await app.inject({ url: new URL(sent?.body.interactive.header.image.link).pathname });
+    expect(card.headers["content-type"]).toBe("image/png");
 
     calls.length = 0;
     await waWebhook("447700900123", { type: "interactive", interactive: { button_reply: { id: `JOIN_EVENT:${ev.id}`, title: "Join" } } });
-    await eventually(() => expect(calls.find((c) => c.body?.to === "447700900123")?.body.text.body).toContain("https://zoom.us/j/123"));
+    await eventually(() => expect(calls.find((c) => c.body?.to === "447700900123")?.body.interactive.action.parameters).toEqual({ display_text: "Open Zoom", url: "https://zoom.us/j/123" }));
+
+    calls.length = 0;
+    await waWebhook("447700900123", { type: "interactive", interactive: { button_reply: { id: "PRAY", title: "🙏 Prayer request" } } });
+    await eventually(() => expect(calls.find((c) => c.body?.to === "447700900123")?.body.text.body).toContain("PRAY"));
+
+    // The next day's reminder reuses the same picture.
+    await createEventReminders(deps, new Date(occ.getTime() + 86_400_000 - 30 * 60_000));
+    expect((await db.query(`select count(*)::int as n from media where filename like 'meeting-%'`)).rows[0].n).toBe(1);
   });
 
   it("STOP opts the member out", async () => {

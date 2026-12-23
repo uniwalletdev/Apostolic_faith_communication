@@ -62,7 +62,8 @@ Click **New event**:
   "Monthly, same week & day" follows the date you pick: pick the first Sunday and it repeats every first Sunday.
 - **Remind members:** tick when reminders go out (1 week, 1 day, 1 hour, 30 minutes before…).
 - **Send reminders by:** WhatsApp, Telegram, Facebook or email. The phone calendar always includes the event.
-- **Online join link:** the Zoom or YouTube link. WhatsApp reminders show a **Join** button that sends it.
+- **Online join link:** the Zoom or YouTube link. WhatsApp reminders come with a picture and a **Join** button.
+  The link itself is left out of the message, even if you type it in the details: members tap **Join** and get a button that opens it.
 - **For:** "All locations (national)" (national admins only) or one location.
 
 The orange box on the right has the **phone calendar** subscribe buttons and link. Put them in each group's
