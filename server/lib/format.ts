@@ -51,6 +51,22 @@ function escapeHtml(s: string): string {
   return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 }
 
+/**
+ * The WhatsApp text for a meeting reminder with a Join button: the link is left
+ * out, even when it was typed into the message, because tapping Join sends it
+ * (and that tap also keeps the member's free 24-hour window open).
+ */
+export function reminderCaption(post: PostContent): string {
+  const link = post.link_url?.trim();
+  const bare = link?.replace(/^https?:\/\//i, "").replace(/\/$/, "").toLowerCase();
+  const body = bare
+    ? post.body.split("\n").filter((l) => !l.toLowerCase().includes(bare)).join("\n").replace(/\n{3,}/g, "\n\n").trim()
+    : post.body.trim();
+  const cta = "👇 Tap *Join* and we'll send you the link.";
+  const head = clip([`*${post.title.trim()}*`, body].filter(Boolean).join("\n\n"), LIMITS.whatsapp! - cta.length - 2);
+  return `${head}\n\n${cta}`;
+}
+
 /** Simple HTML for the website and email: paragraphs, line breaks and a link button. */
 export function toHtml(post: PostContent, imageUrl?: string): string {
   const paras = post.body.trim().split(/\n{2,}/).filter(Boolean)

@@ -1,7 +1,7 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { decryptJson } from "../lib/crypto.js";
 import { parseInbound } from "../lib/messaging.js";
-import { sendText } from "../channels/whatsapp.js";
+import { sendLinkButton, sendText } from "../channels/whatsapp.js";
 import type { Connection } from "../channels/types.js";
 import type { Deps } from "./publish.js";
 
@@ -32,6 +32,12 @@ const HELP_TEXT = (codes: string) =>
   "• PRAY <your request> to send a prayer request to the pastoral team\n" +
   "• STOP to stop all messages\n\n" +
   `Churches and groups: ${codes}`;
+
+function linkLabel(url: string): string {
+  if (/zoom\.us/i.test(url)) return "Open Zoom";
+  if (/youtube\.com|youtu\.be/i.test(url)) return "Watch on YouTube";
+  return "Join the meeting";
+}
 
 interface WaMessage {
   id: string;
@@ -70,7 +76,7 @@ async function handleMessage(deps: Deps, msg: WaMessage, conn: Connection | unde
 
   // Any message from a member reopens their free 24-hour window.
   await db.query(`update members set last_inbound_at = now() where phone_e164 = $1`, [msg.from]);
-  const member = (await db.query(`select id, location_id, opted_out_at, consent_at from members where phone_e164 = $1`, [msg.from])).rows[0];
+  const member = (await db.query(`select id, name, location_id, opted_out_at, consent_at from members where phone_e164 = $1`, [msg.from])).rows[0];
   const say = async (t: string) => { if (conn) { try { await reply(conn, msg.from, t); } catch (e) { deps.log.error({ err: (e as Error).message }, "whatsapp reply failed"); } } };
   const inbound = parseInbound(text, buttonId);
 
@@ -121,10 +127,25 @@ async function handleMessage(deps: Deps, msg: WaMessage, conn: Connection | unde
     }
     case "button": {
       if (inbound.id === "AMEN") { if (member) await say("Amen! 🙏"); return; }
+      if (inbound.id === "PRAY") {
+        await say("We'd love to pray with you. 💛\n\nReply *PRAY* followed by your request, for example:\n_PRAY for my family_\n\nOnly the pastoral team will see it.");
+        return;
+      }
       const m = inbound.id.match(/^JOIN_EVENT:([0-9a-f-]{36})$/);
       if (m) {
         const ev = (await db.query(`select title, join_url from events where id = $1`, [m[1]])).rows[0];
-        if (ev?.join_url) await say(`Here is your link for ${ev.title}:\n${ev.join_url}\n\nSee you there! 🙏`);
+        if (ev?.join_url) {
+          const first = (member?.name ?? "").trim().split(/\s+/)[0];
+          const hello = `${first ? `Lovely to have you, ${first}!` : "Lovely to have you!"} 🙏`;
+          try {
+            if (!conn) return;
+            await sendLinkButton(deps.fetch, conn, msg.from, `${hello}\n\nTap below to join *${ev.title}*. See you there!`, linkLabel(ev.join_url), ev.join_url);
+          } catch (e) {
+            // Older WhatsApp apps or an unusual address: send the plain link instead.
+            deps.log.error({ err: (e as Error).message }, "link button failed, sending the link as text");
+            await say(`${hello}\n\nHere is your link for ${ev.title}:\n${ev.join_url}\n\nSee you there!`);
+          }
+        }
         return;
       }
       return;

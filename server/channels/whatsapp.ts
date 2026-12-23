@@ -1,4 +1,4 @@
-import { caption } from "../lib/format.js";
+import { caption, reminderCaption } from "../lib/format.js";
 import { isWindowOpen } from "../lib/messaging.js";
 import { callJson, ChannelError, type ChannelPlugin, type Connection } from "./types.js";
 
@@ -35,6 +35,19 @@ export function sendButtons(f: typeof fetch, conn: Connection, to: string, body:
       ...(header ? { header: { type: header.type, [header.type]: { link: header.link } } } : {}),
       body: { text: body.slice(0, 1024) },
       action: { buttons: buttons.slice(0, 3).map((b) => ({ type: "reply", reply: { id: b.id.slice(0, 256), title: b.title.slice(0, 20) } })) },
+    },
+  });
+}
+
+/** A message with one button that opens a web address (e.g. Zoom), so members never see a long link. */
+export function sendLinkButton(f: typeof fetch, conn: Connection, to: string, body: string, title: string, url: string) {
+  return send(f, conn, {
+    to,
+    type: "interactive",
+    interactive: {
+      type: "cta_url",
+      body: { text: body.slice(0, 1024) },
+      action: { name: "cta_url", parameters: { display_text: title.slice(0, 20), url } },
     },
   });
 }
@@ -107,7 +120,8 @@ export const whatsapp: ChannelPlugin = {
     )).rows as { phone_e164: string; last_inbound_at: Date | null }[];
 
     const open = members.filter((m) => isWindowOpen(m.last_inbound_at));
-    const text = caption(post, "whatsapp");
+    const hasJoin = post.whatsapp_buttons?.some((b) => b.id.startsWith("JOIN_EVENT:"));
+    const text = hasJoin ? reminderCaption(post) : caption(post, "whatsapp");
     let sent = 0;
     const errors: string[] = [];
     for (const m of open) {

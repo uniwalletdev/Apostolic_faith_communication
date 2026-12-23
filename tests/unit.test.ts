@@ -1,7 +1,7 @@
 import { lookupNumber } from "../server/channels/whatsapp.js";
 import { describe, expect, it } from "vitest";
 import { decryptJson, encryptJson, mask } from "../server/lib/crypto.js";
-import { caption, toHtml } from "../server/lib/format.js";
+import { caption, reminderCaption, toHtml } from "../server/lib/format.js";
 import { buildCalendar } from "../server/lib/ics.js";
 import { isWindowOpen, normalisePhone, parseInbound } from "../server/lib/messaging.js";
 import { describeRule, occurrences, presetToRule, validateRule } from "../server/lib/recurrence.js";
@@ -84,6 +84,13 @@ describe("formatting", () => {
   });
   it("bolds the WhatsApp title and keeps the link", () => {
     expect(caption(post, "whatsapp")).toBe("*Carol Service*\n\nJoin us for carols.\n\nhttps://apostolicfaith.org.uk/x");
+  });
+  it("keeps the join link out of reminders, even when typed in the message", () => {
+    const t = reminderCaption({ title: "Prayer", body: "Good morning!\n\nJoin here: https://tiny.cc/afmchurch\n\nGod bless.", link_url: "https://tiny.cc/afmchurch" });
+    expect(t).not.toContain("tiny.cc");
+    expect(t).toContain("Good morning!\n\nGod bless.");
+    expect(t).toContain("Tap *Join*");
+    expect(reminderCaption({ title: "P", body: "x".repeat(3000), link_url: "https://a.b" }).length).toBeLessThanOrEqual(1024);
   });
   it("escapes HTML for the website", () => {
     expect(toHtml({ ...post, body: "<b>hi</b>" })).toContain("&lt;b&gt;hi&lt;/b&gt;");
