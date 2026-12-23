@@ -27,7 +27,21 @@ export interface VerseGroup {
   auto_approve: boolean;   // schedule without waiting for a pastor (handy for testing)
 }
 
-export interface VerseSettings { check_every_hours: number; groups: VerseGroup[] }
+export interface VerseSettings {
+  check_every_hours: number;
+  /** Also send approved verses to channels connected later, without editing each age group. */
+  all_connected: boolean;
+  groups: VerseGroup[];
+}
+
+/** Channels a verse card can go to (YouTube and TikTok need a video). */
+export const VERSE_CHANNELS = ["whatsapp", "facebook", "instagram", "website", "telegram", "email", "x"];
+
+/** The church's national accounts that are connected and can carry a verse card. */
+export async function connectedVerseChannels(db: Pick<Db, "query">): Promise<string[]> {
+  const rows = (await db.query(`select distinct channel from connections where location_id is null and status = 'connected'`)).rows;
+  return VERSE_CHANNELS.filter((c) => rows.some((r) => r.channel === c));
+}
 
 export const DEFAULT_GROUPS: VerseGroup[] = [
   { key: "bible_study", name: "Bible Study", ages: "Adults", feed_series: "Bible Study", enabled: true, theme: "adults", lists: ["everyone"], channels: ["whatsapp", "facebook", "instagram", "website", "telegram"], post_weekday: 1, post_days: [1], post_time: "07:00", auto_approve: false },
@@ -56,7 +70,7 @@ export function normaliseVerseSettings(raw: any): VerseSettings {
     return g;
   });
   const hours = Number(raw?.check_every_hours);
-  return { check_every_hours: Number.isFinite(hours) && hours >= 1 ? Math.min(hours, 168) : 6, groups };
+  return { check_every_hours: Number.isFinite(hours) && hours >= 1 ? Math.min(hours, 168) : 6, all_connected: raw?.all_connected === true, groups };
 }
 
 /** Unique days 0–6, in week order starting Monday; falls back to one day. */

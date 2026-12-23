@@ -31,7 +31,7 @@
 - **Deliveries.** Each post × channel has one delivery row: `sent`, `manual` (volunteer task), `skipped` or
   `failed` (retried up to 3 times). Publishing is idempotent: a retry never re-sends a channel that succeeded.
 - **The free WhatsApp window.** Members' `last_inbound_at` is updated on every message or button tap. Only members
-  inside the 24-hour window are messaged (`server/lib/messaging.ts`), so no paid templates are used.
+  inside the 24-hour window are messaged (`server/lib/messaging.ts`), unless **Reach everyone** is on, which uses wording approved by Meta (`server/services/reach.ts`).
 - **Coexistence safety.** The webhook only replies to keywords and button taps (`server/services/inbound.ts`).
 - **Repeating events** use iCalendar RRULEs computed in local time, so 06:00 stays 06:00 across clock changes
   (`server/lib/recurrence.ts`, `server/lib/time.ts`).

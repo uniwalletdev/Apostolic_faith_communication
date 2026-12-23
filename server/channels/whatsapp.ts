@@ -1,9 +1,11 @@
 import { caption, reminderCaption } from "../lib/format.js";
 import { isWindowOpen } from "../lib/messaging.js";
-import { callJson, ChannelError, type ChannelPlugin, type Connection } from "./types.js";
+import { getReach, templatePayload } from "../services/reach.js";
+import { callJson, ChannelError, type ChannelPlugin, type Connection, type PostRow, type PublishVideo } from "./types.js";
 
 // WhatsApp Cloud API (Meta). Works with the pastor's existing number through
-// "Coexistence". Messages go only to members whose free 24-hour window is open.
+// "Coexistence". Members who wrote in the last 24 hours get the full message;
+// the others only get wording approved by Meta, when that is turned on (reach.ts).
 
 function base(conn: Connection): string {
   const version = conn.config.api_version || "v21.0";
@@ -58,6 +60,18 @@ export function sendVideo(f: typeof fetch, conn: Connection, to: string, videoUr
 
 export function sendImage(f: typeof fetch, conn: Connection, to: string, imageUrl: string, text: string) {
   return send(f, conn, { to, type: "image", image: { link: imageUrl, caption: text.slice(0, 1024) } });
+}
+
+const joinButton = (post: PostRow) => post.whatsapp_buttons?.find((b) => b.id.startsWith("JOIN_EVENT:"));
+
+/** Sends one member the full post. Only allowed while their 24-hour window is open. */
+export function sendPost(f: typeof fetch, conn: Connection, to: string, post: PostRow, imageUrl: string | null, video: Pick<PublishVideo, "url"> | null | undefined) {
+  const text = joinButton(post) ? reminderCaption(post) : caption(post, "whatsapp");
+  const header = video ? { type: "video" as const, link: video.url } : imageUrl ? { type: "image" as const, link: imageUrl } : null;
+  if (post.whatsapp_buttons?.length) return sendButtons(f, conn, to, text, post.whatsapp_buttons, header);
+  if (video) return sendVideo(f, conn, to, video.url, text);
+  if (imageUrl) return sendImage(f, conn, to, imageUrl, text);
+  return sendText(f, conn, to, text);
 }
 
 export type WhatsAppNumber = { id: string; display_phone_number?: string; verified_name?: string };
@@ -119,28 +133,36 @@ export const whatsapp: ChannelPlugin = {
       [post.location_id, lists],
     )).rows as { phone_e164: string; last_inbound_at: Date | null }[];
 
-    const open = members.filter((m) => isWindowOpen(m.last_inbound_at));
-    const hasJoin = post.whatsapp_buttons?.some((b) => b.id.startsWith("JOIN_EVENT:"));
-    const text = hasJoin ? reminderCaption(post) : caption(post, "whatsapp");
-    let sent = 0;
+    const join = joinButton(post);
+    // Outside the window only wording approved by Meta may be sent, if an admin turned that on.
+    const reach = await getReach(ctx.db, ctx.connection.config.phone_number_id);
+    const kind = join && imageUrl ? "reminder" as const : "message" as const;
+    const canReach = !!reach.on && reach.templates?.[kind]?.status === "APPROVED";
+    const template = !canReach ? null : kind === "reminder"
+      ? templatePayload("reminder", post.body.trim().split("\n")[0] || post.title, [join!.id, "AMEN"], imageUrl)
+      : templatePayload("message", post.title, [`READ_POST:${post.id}`]);
+
+    let sent = 0, reached = 0, skipped = 0;
     const errors: string[] = [];
-    for (const m of open) {
+    for (const m of members) {
+      const open = isWindowOpen(m.last_inbound_at);
+      if (!open && !template) { skipped++; continue; }
       try {
-        const header = video ? { type: "video" as const, link: video.url } : imageUrl ? { type: "image" as const, link: imageUrl } : null;
-        if (post.whatsapp_buttons?.length) await sendButtons(ctx.fetch, ctx.connection, m.phone_e164, text, post.whatsapp_buttons, header);
-        else if (video) await sendVideo(ctx.fetch, ctx.connection, m.phone_e164, video.url, text);
-        else if (imageUrl) await sendImage(ctx.fetch, ctx.connection, m.phone_e164, imageUrl, text);
-        else await sendText(ctx.fetch, ctx.connection, m.phone_e164, text);
-        sent++;
+        if (open) { await sendPost(ctx.fetch, ctx.connection, m.phone_e164, post, imageUrl, video); sent++; }
+        else { await send(ctx.fetch, ctx.connection, { to: m.phone_e164, ...template! }); reached++; }
       } catch (e) {
         errors.push((e as Error).message);
       }
     }
-    const skipped = members.length - open.length;
-    const detail = `${sent} sent free · ${skipped} outside the 24-hour window (they still get calendar alerts)` +
-      (errors.length ? ` · ${errors.length} failed: ${errors[0]}` : "");
-    if (open.length > 0 && sent === 0) return { status: "failed", detail, recipients: 0 };
-    return { status: sent > 0 ? "sent" : "skipped", detail, recipients: sent };
+    const total = sent + reached;
+    const detail = [
+      `${sent} sent`,
+      ...(reached ? [`${reached} reached with approved wording`] : []),
+      ...(skipped ? [`${skipped} not sent: no message from them in the last 24 hours`] : []),
+      ...(errors.length ? [`${errors.length} failed: ${errors[0]}`] : []),
+    ].join(" · ");
+    if (errors.length && total === 0) return { status: "failed", detail, recipients: 0 };
+    return { status: total > 0 ? "sent" : "skipped", detail, recipients: total };
   },
 
   async test(ctx) {

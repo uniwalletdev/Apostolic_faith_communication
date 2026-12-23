@@ -1,9 +1,9 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { decryptJson } from "../lib/crypto.js";
 import { parseInbound } from "../lib/messaging.js";
-import { sendLinkButton, sendText } from "../channels/whatsapp.js";
+import { sendLinkButton, sendPost, sendText } from "../channels/whatsapp.js";
 import type { Connection } from "../channels/types.js";
-import type { Deps } from "./publish.js";
+import { fileUrl, mediaUrl, type Deps } from "./publish.js";
 
 // Handles messages members send to the church WhatsApp number.
 //
@@ -74,7 +74,7 @@ async function handleMessage(deps: Deps, msg: WaMessage, conn: Connection | unde
   );
   if (!ins.rowCount) return; // already handled (Meta can deliver twice)
 
-  // Any message from a member reopens their free 24-hour window.
+  // Any message from a member reopens their 24-hour window.
   await db.query(`update members set last_inbound_at = now() where phone_e164 = $1`, [msg.from]);
   const member = (await db.query(`select id, name, location_id, opted_out_at, consent_at from members where phone_e164 = $1`, [msg.from])).rows[0];
   const say = async (t: string) => { if (conn) { try { await reply(conn, msg.from, t); } catch (e) { deps.log.error({ err: (e as Error).message }, "whatsapp reply failed"); } } };
@@ -127,8 +127,15 @@ async function handleMessage(deps: Deps, msg: WaMessage, conn: Connection | unde
     }
     case "button": {
       if (inbound.id === "AMEN") { if (member) await say("Amen! 🙏"); return; }
-      if (inbound.id === "PRAY") {
-        await say("We'd love to pray with you. 💛\n\nReply *PRAY* followed by your request, for example:\n_PRAY for my family_\n\nOnly the pastoral team will see it.");
+      const read = inbound.id.match(/^READ_POST:([0-9a-f-]{36})$/);
+      if (read) {
+        // Only posts meant for this member: national ones, or their own location's.
+        const post = member && (await db.query(
+          `select * from posts where id = $1 and 'whatsapp' = any(channels) and status in ('publishing','published','partly_failed')
+             and (location_id is null or location_id = $2)`, [read[1], member.location_id])).rows[0];
+        if (!post || !conn) return;
+        try { await sendPost(deps.fetch, conn, msg.from, post, mediaUrl(deps.cfg, post.image_id), post.video_file_id ? { url: fileUrl(deps.cfg, post.video_file_id) } : null); }
+        catch (e) { deps.log.error({ err: (e as Error).message }, "sending the full message failed"); }
         return;
       }
       const m = inbound.id.match(/^JOIN_EVENT:([0-9a-f-]{36})$/);

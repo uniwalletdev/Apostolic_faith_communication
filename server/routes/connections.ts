@@ -8,6 +8,7 @@ import { decryptJson, encryptJson, mask } from "../lib/crypto.js";
 import { CHANNELS } from "../lib/format.js";
 import { metaApp, metaReady, setWhatsAppWebhook } from "../lib/metaApp.js";
 import type { Deps } from "../services/publish.js";
+import { getReach, patchReach, refreshReach, submitTemplates, TEMPLATES } from "../services/reach.js";
 import { audit, bind, nullableUuid, rowOr404, scopeFilter, user, uuid } from "./util.js";
 
 // Connections hold each platform account. Secrets are encrypted at rest and
@@ -94,6 +95,39 @@ export function connectionRoutes(app: FastifyInstance, deps: Deps) {
       await db.query(`update connections set status='error', last_checked_at=now(), last_error=$2 where id=$1`, [id, (e as Error).message]);
       return { ok: false, message: (e as Error).message };
     }
+  });
+
+  // ---- WhatsApp: reaching members outside the 24-hour window ----
+  async function whatsappRow(req: any) {
+    const c = await rowOr404(deps, `select * from connections where id = $1 and channel = 'whatsapp'`, [uuid.parse(req.params.id)], "WhatsApp connection");
+    const u = requireCan(req, "manage", c.location_id);
+    return { u, id: c.id as string, conn: { config: c.config as Record<string, string>, secrets: c.secret_enc ? decryptJson(c.secret_enc, cfg.encryptionKey) as Record<string, string> : {} } };
+  }
+  const wording = Object.fromEntries(Object.entries(TEMPLATES).map(([k, t]) => [k, { body: t.body, example: t.example, buttons: t.buttons, picture: t.picture }]));
+
+  app.get<{ Params: { id: string } }>("/api/connections/:id/reach", async (req) => {
+    const { conn } = await whatsappRow(req);
+    let error: string | undefined, reach = await getReach(db, conn.config.phone_number_id);
+    try { reach = await refreshReach(deps.fetch, db, cfg, conn); } catch (e) { error = (e as Error).message; }
+    return { ...reach, wording, error };
+  });
+
+  app.post<{ Params: { id: string } }>("/api/connections/:id/reach/submit", async (req) => {
+    const { u, id, conn } = await whatsappRow(req);
+    const b = z.object({ waba_id: z.string().trim().regex(/^\d*$/, "The WhatsApp Business Account ID is a long number.").optional() }).parse(req.body ?? {});
+    let reach;
+    try { reach = await submitTemplates(deps.fetch, db, cfg, conn, await metaApp(db, cfg), b.waba_id || undefined); }
+    catch (e) { throw new HttpError(400, (e as Error).message); }
+    await audit(deps, u, "submit_templates", "connection", id);
+    return { ...reach, wording };
+  });
+
+  app.put<{ Params: { id: string } }>("/api/connections/:id/reach", async (req) => {
+    const { u, id, conn } = await whatsappRow(req);
+    const b = z.object({ on: z.boolean() }).parse(req.body);
+    const reach = await patchReach(db, conn.config.phone_number_id, { on: b.on });
+    await audit(deps, u, b.on ? "reach_on" : "reach_off", "connection", id);
+    return { ...reach, wording };
   });
 
   app.delete<{ Params: { id: string } }>("/api/connections/:id", async (req) => {

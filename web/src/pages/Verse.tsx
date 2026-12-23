@@ -3,12 +3,12 @@ import { BookOpen, Check, Download, RefreshCw, Send, X } from "lucide-react";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../api";
-import { Empty, ErrorNote, Field, fmtDate, fmtDateTime, Page, Status, channelName } from "../ui";
+import { Checkboxes, Empty, ErrorNote, Field, fmtDate, fmtDateTime, Modal, Page, Status, channelName } from "../ui";
 import { describeDays } from "../days";
 
-interface Verse { id: string; week_of: string; series: string; reference: string; verse_text: string; lesson_title: string | null; source_url: string | null; status: string; image_id: string | null; publish_at?: string | null; send_times?: string[] }
+interface Verse { id: string; week_of: string; series: string; reference: string; verse_text: string; lesson_title: string | null; source_url: string | null; status: string; image_id: string | null; publish_at?: string | null; send_times?: string[]; sent_channels?: string[] }
 interface Group { key: string; name: string; ages: string; enabled: boolean; theme: string; channels: string[]; post_weekday: number; post_days?: number[]; post_time: string; auto_approve: boolean; verse: Verse | null }
-interface ThisWeek { week: string; check_every_hours: number; last_checked: string | null; groups: Group[]; other: Verse[] }
+interface ThisWeek { week: string; check_every_hours: number; last_checked: string | null; connected?: string[]; groups: Group[]; other: Verse[] }
 interface ImportResult { group: string; status: string; reference?: string; detail?: string }
 
 const THEME_BG: Record<string, string> = { adults: "bg-plum", youth: "bg-[#0B8A8F]", juniors: "bg-[#2D7FE0]", children: "bg-gold" };
@@ -26,9 +26,10 @@ export default function VersePage() {
   const approve = useMutation({ mutationFn: (id: string) => api(`/api/verses/${id}/approve`, { body: {} }), onSuccess: refresh });
   const reject = useMutation({ mutationFn: (id: string) => api(`/api/verses/${id}/reject`, { body: {} }), onSuccess: refresh });
   const postNow = useMutation({
-    mutationFn: (id: string) => api<{ result: string; deliveries: { channel: string; status: string; detail: string | null }[] }>(`/api/verses/${id}/post-now`, { body: {} }),
-    onSuccess: refresh,
+    mutationFn: (p: { id: string; channels: string[] }) => api<{ result: string; deliveries: { channel: string; status: string; detail: string | null }[] }>(`/api/verses/${p.id}/post-now`, { body: { channels: p.channels } }),
+    onSuccess: () => { setSending(null); refresh(); },
   });
+  const [sending, setSending] = useState<Group | null>(null);
   const [manual, setManual] = useState({ reference: "", verse_text: "", series: "Bible Study" });
   const add = useMutation({ mutationFn: () => api("/api/verses", { body: manual }), onSuccess: () => { setManual({ ...manual, reference: "", verse_text: "" }); refresh(); } });
   const w = week.data;
@@ -70,6 +71,7 @@ export default function VersePage() {
                   </div>
                   <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
                     <Status value={g.verse.status} />
+                    {!!g.verse.sent_channels?.length && <span>sent to {g.verse.sent_channels.map(channelName).join(", ")}</span>}
                     {g.verse.status === "approved" && (g.verse.send_times?.length ? <span>goes out {g.verse.send_times.map((t) => fmtDateTime(t)).join(" · ")}</span> : g.verse.publish_at && <span>goes out {fmtDateTime(g.verse.publish_at)}</span>)}
                     {g.verse.status === "suggested" && <span>{g.auto_approve ? "sends without approval" : "waiting for approval"}</span>}
                     {g.verse.source_url && <a className="text-plum-500 font-bold" href={g.verse.source_url} target="_blank" rel="noreferrer">{g.verse.lesson_title ?? "lesson"}</a>}
@@ -77,7 +79,7 @@ export default function VersePage() {
                   <div className="text-xs text-muted">{describeDays(g.post_days ?? [g.post_weekday])} at {g.post_time} · to {g.channels.map(channelName).join(", ")} · <Link className="text-plum-500 font-bold" to="/settings">change</Link></div>
                   <div className="flex flex-wrap gap-2 mt-auto">
                     {["suggested", "rejected"].includes(g.verse.status) && <button className="btn-green px-3 py-1" onClick={() => approve.mutate(g.verse!.id)}><Check size={14} />Approve</button>}
-                    <button className="btn-outline px-3 py-1" title="Send it now to this group's channels (for testing)" onClick={() => confirm(`Send the ${g.name} verse now to ${g.channels.map(channelName).join(", ")}?`) && postNow.mutate(g.verse!.id)} disabled={postNow.isPending}><Send size={14} />Post now</button>
+                    <button className="btn-outline px-3 py-1" title="Choose where to send it now" onClick={() => setSending(g)}><Send size={14} />{g.verse.sent_channels?.length ? "Send to more" : "Post now"}</button>
                     {g.verse.status !== "rejected" && g.verse.status !== "posted" && <button className="btn-danger px-3 py-1" onClick={() => reject.mutate(g.verse!.id)}><X size={14} /></button>}
                     {g.verse.image_id && <a className="btn-outline px-3 py-1" href={`/media/${g.verse.image_id}`} download={`memory-verse-${g.key}-${g.verse.week_of}.png`}><Download size={14} /></a>}
                   </div>
@@ -87,6 +89,8 @@ export default function VersePage() {
           </div>
         ))}
       </div>
+
+      {sending?.verse && <SendVerse group={sending} connected={w?.connected ?? []} pending={postNow.isPending} error={postNow.error} onClose={() => setSending(null)} onSend={(channels) => postNow.mutate({ id: sending.verse!.id, channels })} />}
 
       <div className="grid grid-cols-1 xl:grid-cols-[1fr_1.4fr] gap-4">
         <div className="card flex flex-col gap-3">
@@ -110,5 +114,23 @@ export default function VersePage() {
         </div>
       </div>
     </Page>
+  );
+}
+
+/** Pick where a verse goes now. Channels that already have it start unticked, so nothing is posted twice by accident. */
+function SendVerse({ group, connected, pending, error, onClose, onSend }: { group: Group; connected: string[]; pending: boolean; error: unknown; onClose: () => void; onSend: (channels: string[]) => void }) {
+  const sent = group.verse?.sent_channels ?? [];
+  const [channels, setChannels] = useState(connected.filter((c) => !sent.includes(c)));
+  return (
+    <Modal title={`Send the ${group.name} verse now`} onClose={onClose}>
+      <div className="flex flex-col gap-4">
+        <p className="text-sm">{group.verse!.reference}: “{group.verse!.verse_text}”</p>
+        {connected.length === 0 ? <Empty>No channels are connected yet. <Link className="text-plum-500 font-bold" to="/connections">Connect one</Link></Empty>
+          : <Checkboxes options={connected.map((c) => ({ key: c, label: channelName(c) + (sent.includes(c) ? " (already sent)" : "") }))} value={channels} onChange={setChannels} />}
+        <p className="text-xs text-muted">Only connected channels are shown.</p>
+        <ErrorNote error={error} />
+        <button className="btn-primary" disabled={!channels.length || pending} onClick={() => onSend(channels)}><Send size={16} />{pending ? "Sending…" : "Send now"}</button>
+      </div>
+    </Modal>
   );
 }
