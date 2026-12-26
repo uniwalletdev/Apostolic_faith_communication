@@ -11,7 +11,21 @@ import { run } from "./ffmpeg.js";
 
 const CHUNK_SECONDS = 600;
 
-export async function transcribe(cfg: Config, input: string, f: typeof fetch = fetch): Promise<Segment[]> {
+/** The service's usage limit was reached: wait and carry on, rather than fail. */
+export class RateLimitError extends Error {
+  constructor(public retryAfterSeconds: number) {
+    super("Waiting for the speech-to-text service's usage limit. This carries on by itself.");
+  }
+}
+
+export interface Resume {
+  /** Parts already written in an earlier run. */
+  parts?: Segment[][];
+  /** Called after each part, so it can be saved. */
+  onPart?: (parts: Segment[][], total: number) => Promise<void>;
+}
+
+export async function transcribe(cfg: Config, input: string, f: typeof fetch = fetch, resume: Resume = {}): Promise<Segment[]> {
   if (!cfg.transcription.apiKey) throw new Error("Speech-to-text is not set up (TRANSCRIBE_API_KEY)");
   const dir = await mkdtemp(path.join(tmpdir(), "afm-audio-"));
   try {
@@ -20,15 +34,24 @@ export async function transcribe(cfg: Config, input: string, f: typeof fetch = f
       "-c:a", "libmp3lame", "-b:a", "32k", "-f", "segment", "-segment_time", String(CHUNK_SECONDS), path.join(dir, "chunk%03d.mp3"),
     ], { timeoutMs: 60 * 60_000 });
     const chunks = (await readdir(dir)).filter((n) => n.endsWith(".mp3")).sort();
-    const all: Segment[] = [];
-    for (let i = 0; i < chunks.length; i++) {
+    const parts = [...(resume.parts ?? [])];
+    for (let i = parts.length; i < chunks.length; i++) {
+      const all: Segment[] = [];
       const form = new FormData();
       form.append("file", new Blob([await readFile(path.join(dir, chunks[i]))], { type: "audio/mpeg" }), chunks[i]);
       form.append("model", cfg.transcription.model);
       form.append("response_format", "verbose_json");
       form.append("timestamp_granularities[]", "segment");
       const res = await f(cfg.transcription.url, { method: "POST", headers: { Authorization: `Bearer ${cfg.transcription.apiKey}` }, body: form });
-      if (!res.ok) throw new Error(`Speech-to-text failed (${res.status}): ${(await res.text()).slice(0, 200)}`);
+      if (!res.ok) {
+        const detail = await res.text();
+        // An empty account also answers 429, but waiting will not fix that.
+        if (res.status === 429 && !/insufficient_quota/.test(detail)) {
+          const wait = Number(res.headers.get("retry-after"));
+          throw new RateLimitError(Math.min(3600, Math.max(30, wait > 0 ? wait : 600)));
+        }
+        throw new Error(`Speech-to-text failed (${res.status}): ${detail.slice(0, 200)}`);
+      }
       const data = (await res.json()) as { segments?: { start: number; end: number; text: string }[]; text?: string };
       const offset = i * CHUNK_SECONDS;
       if (data.segments?.length) {
@@ -36,8 +59,10 @@ export async function transcribe(cfg: Config, input: string, f: typeof fetch = f
       } else if (data.text) {
         all.push({ start: offset, end: offset + CHUNK_SECONDS, text: data.text.trim() });
       }
+      parts.push(all);
+      await resume.onPart?.(parts, chunks.length);
     }
-    return all;
+    return parts.flat();
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

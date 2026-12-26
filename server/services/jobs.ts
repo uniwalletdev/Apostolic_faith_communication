@@ -6,7 +6,7 @@ import { parseCaptions, type Segment } from "../modules/sermons/captions.js";
 import { probe } from "../modules/sermons/ffmpeg.js";
 import { readThumb, renderClip } from "../modules/sermons/render.js";
 import { suggestWithClaude, suggestWithKeywords, type Suggestion } from "../modules/sermons/suggest.js";
-import { transcribe } from "../modules/sermons/transcribe.js";
+import { RateLimitError, transcribe } from "../modules/sermons/transcribe.js";
 import type { Storage } from "../storage.js";
 import type { Deps } from "./publish.js";
 
@@ -22,6 +22,7 @@ export interface JobDeps extends Deps {
 }
 
 const MAX_ATTEMPTS = 3;
+const MAX_WAIT_MS = 48 * 3600_000;
 
 export async function enqueue(db: Queryable, kind: JobKind, refId: string, delaySeconds = 0): Promise<void> {
   await db.query(`insert into jobs (kind, ref_id, run_after) values ($1,$2, now() + ($3 || ' seconds')::interval)`, [kind, refId, String(delaySeconds)]);
@@ -45,6 +46,15 @@ export async function runNextJob(deps: JobDeps): Promise<boolean> {
     await deps.db.query(`update jobs set status = 'done', last_error = null, updated_at = now() where id = $1`, [job.id]);
   } catch (e) {
     const msg = (e as Error).message.slice(0, 1000);
+    // A usage limit is not a failure: wait as long as the service asks, without using up an attempt.
+    if (e instanceof RateLimitError && Date.now() - new Date(job.created_at).getTime() < MAX_WAIT_MS) {
+      deps.log.info({ job: job.kind, ref: job.ref_id, wait: e.retryAfterSeconds }, "job waiting for a usage limit");
+      await deps.db.query(
+        `update jobs set status = 'queued', attempts = attempts - 1, last_error = $2, run_after = now() + ($3 || ' seconds')::interval, updated_at = now() where id = $1`,
+        [job.id, msg, String(Math.ceil(e.retryAfterSeconds))],
+      );
+      return true;
+    }
     deps.log.error({ job: job.kind, ref: job.ref_id, err: msg }, "job failed");
     const final = job.attempts >= MAX_ATTEMPTS || e instanceof PermanentJobError;
     await deps.db.query(
@@ -108,9 +118,15 @@ const HANDLERS: Record<JobKind, (deps: JobDeps, ref: string) => Promise<void>> =
   async transcribe(deps, sermonId) {
     const s = (await deps.db.query(`select * from sermons where id = $1`, [sermonId])).rows[0];
     await deps.db.query(`update sermons set status = 'transcribing', error = null where id = $1`, [sermonId]);
-    const segs = await transcribe(deps.cfg, await sermonInput(deps, s), deps.fetch);
+    const saved = s.transcript_progress?.file === s.source_file_id ? s.transcript_progress : null;
+    const segs = await transcribe(deps.cfg, await sermonInput(deps, s), deps.fetch, {
+      parts: saved?.parts,
+      onPart: async (parts, total) => {
+        await deps.db.query(`update sermons set transcript_progress = $2 where id = $1`, [sermonId, JSON.stringify({ file: s.source_file_id, total, parts })]);
+      },
+    });
     if (!segs.length) throw new Error("No speech was found in the video");
-    await deps.db.query(`update sermons set transcript = $2, transcript_source = 'ai', status = 'suggesting' where id = $1`, [sermonId, JSON.stringify(segs)]);
+    await deps.db.query(`update sermons set transcript = $2, transcript_source = 'ai', transcript_progress = null, status = 'suggesting' where id = $1`, [sermonId, JSON.stringify(segs)]);
     await enqueue(deps.db, "suggest", sermonId);
   },
 
