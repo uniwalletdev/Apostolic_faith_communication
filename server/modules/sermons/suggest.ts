@@ -18,6 +18,8 @@ Choose moments that:
 - have a strong opening line in the first few seconds,
 - carry the heart of the message: the gospel, a clear explanation of scripture, encouragement, a call to prayer, holiness or salvation.
 
+The recording is often a whole service. Choose only from the preaching, never from songs, choir items, congregational prayers or other people's testimonies.
+
 Never choose: announcements, offering appeals, greetings, private details about named people (health, family, money), jokes that need context, or anything that changes the preacher's meaning when cut out. Keep the preacher's wording; do not invent quotes.
 
 For each clip write:
