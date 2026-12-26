@@ -190,6 +190,24 @@ export function sermonRoutes(app: FastifyInstance, deps: Deps) {
     return getSermon(id);
   });
 
+  // Writes the transcript for a sermon that has none: uploaded before speech-to-text
+  // was switched on, or after an attempt that failed. Finding moments follows by itself.
+  app.post<{ Params: { id: string } }>("/api/sermons/:id/transcribe", async (req) => {
+    const id = uuid.parse(req.params.id);
+    const s = await rowOr404(deps, `select location_id from sermons where id = $1`, [id], "Sermon");
+    const u = requireCan(req, "edit_content", s.location_id);
+    if (!cfg.transcription.apiKey) throw new HttpError(400, "Automatic transcripts are not switched on yet. Add TRANSCRIBE_API_KEY to the server's settings, or upload a captions file.");
+    // One statement, so pressing the button twice cannot start (and pay for) two transcripts.
+    const started = await db.query(
+      `update sermons set status = 'transcribing', error = null
+        where id = $1 and status in ('needs_transcript','failed') and source_file_id is not null
+          and jsonb_array_length(coalesce(transcript, '[]'::jsonb)) = 0 returning id`, [id]);
+    if (!started.rowCount) throw new HttpError(409, "This sermon already has a transcript, is still being worked on, or has no video yet");
+    await enqueue(db, "transcribe", id);
+    await audit(deps, u, "transcribe", "sermon", id);
+    return getSermon(id);
+  });
+
   app.post<{ Params: { id: string } }>("/api/sermons/:id/suggest", async (req) => {
     const id = uuid.parse(req.params.id);
     const s = await rowOr404(deps, `select location_id, transcript from sermons where id = $1`, [id], "Sermon");

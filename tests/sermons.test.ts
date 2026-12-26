@@ -238,4 +238,33 @@ describe("sermon clips end to end (real ffmpeg)", () => {
     expect(s.error).toBeNull();
     expect((await db.query(`select count(*)::int n from jobs where ref_id = $1 and status = 'queued'`, [failed.id])).rows[0].n).toBe(0);
   });
+
+  it("writes the transcript itself for a sermon that was waiting, then finds and cuts a clip", async () => {
+    const id = (await db.query(`select id from sermons where title = 'No captions'`)).rows[0].id;
+    const go = () => app.inject({ method: "POST", url: `/api/sermons/${id}/transcribe`, headers: { cookie } });
+    expect((await go()).statusCode).toBe(400); // no key yet
+
+    deps.cfg.transcription.apiKey = "test-key";
+    const realFetch = deps.fetch;
+    let sent: FormData | undefined;
+    deps.fetch = async (url, init) => {
+      expect(String(url)).toBe(deps.cfg.transcription.url);
+      sent = init?.body as FormData;
+      return Response.json({ segments: parseCaptions(srt()) });
+    };
+    try {
+      const started = await go();
+      expect(started.statusCode).toBe(200);
+      expect(started.json().status).toBe("transcribing");
+      expect((await go()).statusCode).toBe(409); // a second press does not pay twice
+      while (await runNextJob(deps)) { /* transcribe, suggest, render */ }
+    } finally {
+      deps.fetch = realFetch;
+      deps.cfg.transcription.apiKey = "";
+    }
+    expect((sent!.get("file") as File).size).toBeGreaterThan(0);
+    const s = (await app.inject({ url: `/api/sermons/${id}`, headers: { cookie } })).json();
+    expect(s).toMatchObject({ status: "ready", transcript_source: "ai" });
+    expect(s.clips[0].status).toBe("rendered");
+  }, 120_000);
 });

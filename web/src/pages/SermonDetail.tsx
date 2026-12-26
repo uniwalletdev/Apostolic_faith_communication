@@ -5,7 +5,7 @@ import { Link, useNavigate, useParams } from "react-router-dom";
 import { api, can } from "../api";
 import { useApp } from "../App";
 import { Empty, ErrorNote, Field, fmtDateTime, Modal, Page, Status } from "../ui";
-import { SERMON_STATUS, uploadVideo } from "./Sermons";
+import { SERMON_STATUS, uploadVideo, type Capabilities } from "./Sermons";
 
 interface Seg { start: number; end: number; text: string }
 interface Clip { id: string; start_seconds: string; end_seconds: string; hook: string; caption: string; reason: string | null; score: number | null; style: "blur" | "crop"; suggested_by: string; status: string; video_file_id: string | null; thumb_id: string | null; error: string | null; post_id: string | null }
@@ -38,6 +38,8 @@ export default function SermonDetailPage() {
   const approve = useMutation({ mutationFn: (cid: string) => api<{ scheduled_for: string }>(`/api/clips/${cid}/approve`, { body: {} }), onSuccess: (r) => { setScheduled(r.scheduled_for); refresh(); } });
   const reject = useMutation({ mutationFn: (cid: string) => api(`/api/clips/${cid}/reject`, { body: {} }), onSuccess: refresh });
   const resuggest = useMutation({ mutationFn: () => api(`/api/sermons/${id}/suggest`, { body: {} }), onSuccess: refresh });
+  const caps = useQuery({ queryKey: ["sermon-caps"], queryFn: () => api<Capabilities>("/api/sermons/capabilities") });
+  const transcribe = useMutation({ mutationFn: () => api(`/api/sermons/${id}/transcribe`, { body: {} }), onSuccess: refresh });
   const remove = useMutation({ mutationFn: () => api(`/api/sermons/${id}`, { method: "DELETE" }), onSuccess: () => { qc.invalidateQueries({ queryKey: ["sermons"] }); nav("/sermons"); } });
   const [videoProgress, setVideoProgress] = useState<number | null>(null);
   const video = useMutation({
@@ -64,11 +66,16 @@ export default function SermonDetailPage() {
       {working && <div className="rounded-xl bg-plum-100 px-4 py-3 text-sm flex items-center gap-2"><Loader2 size={16} className="animate-spin" />{SERMON_STATUS[s.status]}… this can take a few minutes. You can leave this page.</div>}
       {s.status === "failed" && <ErrorNote error={new Error(s.error ?? "Something went wrong")} />}
       {scheduled && <div className="rounded-xl bg-leaf-soft text-leaf px-4 py-3 text-sm font-bold">Approved. Scheduled for {fmtDateTime(scheduled)} (one clip a day). See it under Posts.</div>}
-      <ErrorNote error={approve.error ?? reject.error ?? captions.error ?? resuggest.error} />
-      {s.status === "needs_transcript" && canEdit && (
+      <ErrorNote error={approve.error ?? reject.error ?? captions.error ?? transcribe.error ?? resuggest.error} />
+      {(s.status === "needs_transcript" || (s.status === "failed" && s.video_url && !s.transcript?.length)) && canEdit && (
         <div className="card bg-gold-soft flex flex-wrap items-center gap-4">
-          <div className="flex-1 min-w-0 sm:min-w-64"><b>Add the captions to find moments automatically.</b><div className="text-sm">In YouTube Studio open the sermon → Subtitles → ⋮ → Download (.srt). Or play the video below and add clips by hand.</div></div>
-          <label className="btn-primary cursor-pointer">{captions.isPending ? "Reading…" : "Upload captions file"}<input type="file" accept=".srt,.vtt" className="hidden" onChange={(e) => e.target.files?.[0] && captions.mutate(e.target.files[0])} /></label>
+          <div className="flex-1 min-w-0 sm:min-w-64">
+            {caps.data?.transcription
+              ? <><b>Let AFM Connect listen to this sermon.</b><div className="text-sm">It writes the transcript, picks the strongest moments and cuts the clips by itself. This can take several minutes. You can leave the page.</div></>
+              : <><b>Automatic transcripts are switched off.</b><div className="text-sm">An administrator needs to add a speech-to-text key (TRANSCRIBE_API_KEY) to the server's settings. Until then, upload a captions file, or play the video below and add clips by hand.</div></>}
+          </div>
+          {caps.data?.transcription && <button className="btn-primary" onClick={() => transcribe.mutate()} disabled={transcribe.isPending}><Sparkles size={16} />{transcribe.isPending ? "Starting…" : "Find moments automatically"}</button>}
+          <label className={`${caps.data?.transcription ? "btn-outline" : "btn-primary"} cursor-pointer`}>{captions.isPending ? "Reading…" : "Upload captions file"}<input type="file" accept=".srt,.vtt" className="hidden" onChange={(e) => e.target.files?.[0] && captions.mutate(e.target.files[0])} /></label>
         </div>
       )}
 
