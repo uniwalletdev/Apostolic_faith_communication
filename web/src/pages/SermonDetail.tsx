@@ -13,6 +13,7 @@ interface Sermon {
   id: string; location_id: string | null; title: string; preacher: string | null; preached_on: string | null; full_sermon_url: string | null;
   status: string; error: string | null; duration_seconds: string | null; transcript: Seg[] | null; transcript_source: string | null;
   clips: Clip[]; jobs: { kind: string; status: string; last_error: string | null }[]; video_url: string | null; source_url: string | null;
+  transcript_parts: { done: number; total: number } | null;
 }
 
 export const clock = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
@@ -63,7 +64,7 @@ export default function SermonDetailPage() {
         <button className="btn-outline" onClick={() => setEditing({ start_seconds: String(Math.floor(now())), end_seconds: String(Math.floor(now()) + 45), hook: "", caption: "", style: "blur" })}><Plus size={16} />Add a clip by hand</button>
         <button className="btn-danger" onClick={() => confirm("Delete this sermon, its video and clips that were not posted?") && remove.mutate()}><Trash2 size={16} /></button>
       </>}>
-      {working && <div className="rounded-xl bg-plum-100 px-4 py-3 text-sm flex items-center gap-2"><Loader2 size={16} className="animate-spin" />{SERMON_STATUS[s.status]}… this can take a few minutes. You can leave this page.</div>}
+      {working && <div className="rounded-xl bg-plum-100 px-4 py-3 text-sm flex items-center gap-2"><Loader2 size={16} className="animate-spin" /><span>{SERMON_STATUS[s.status]}{s.status === "transcribing" && s.transcript_parts ? ` (part ${s.transcript_parts.done} of ${s.transcript_parts.total} done)` : ""}… {s.jobs.some((j) => j.status === "queued" && j.last_error?.startsWith("Waiting for")) ? "waiting for the speech service's usage limit. It carries on by itself, which can take a few hours on a free account." : "this can take a few minutes."} You can leave this page.</span></div>}
       {s.status === "failed" && <ErrorNote error={new Error(s.error ?? "Something went wrong")} />}
       {scheduled && <div className="rounded-xl bg-leaf-soft text-leaf px-4 py-3 text-sm font-bold">Approved. Scheduled for {fmtDateTime(scheduled)} (one clip a day). See it under Posts.</div>}
       <ErrorNote error={approve.error ?? reject.error ?? captions.error ?? transcribe.error ?? resuggest.error} />

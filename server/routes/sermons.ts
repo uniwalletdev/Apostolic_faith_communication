@@ -169,7 +169,8 @@ export function sermonRoutes(app: FastifyInstance, deps: Deps) {
     const s = await rowOr404(deps, `select * from sermons where id = $1`, [id], "Sermon");
     const clips = (await db.query(`select * from sermon_clips where sermon_id = $1 order by start_seconds`, [id])).rows;
     const jobs = (await db.query(`select kind, status, attempts, last_error from jobs where ref_id = any($1::uuid[]) and status in ('queued','running','failed') order by created_at desc`, [[id, ...clips.map((c) => c.id)]])).rows;
-    return { ...s, clips, jobs, video_url: s.source_file_id ? `/files/${s.source_file_id}.mp4` : null };
+    const { transcript_progress: tp, ...rest } = s;
+    return { ...rest, transcript_parts: tp ? { done: tp.parts.length, total: tp.total } : null, clips, jobs, video_url: s.source_file_id ? `/files/${s.source_file_id}.mp4` : null };
   }
 
   app.get<{ Params: { id: string } }>("/api/sermons/:id", async (req) => {

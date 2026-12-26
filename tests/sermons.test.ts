@@ -10,6 +10,7 @@ import { createPool, migrate, type Db } from "../server/db.js";
 import { seed } from "../server/seed.js";
 import { buildAss, clipCaptions, parseCaptions, wrapTitle } from "../server/modules/sermons/captions.js";
 import { fitWindow, suggestWithClaude, suggestWithKeywords } from "../server/modules/sermons/suggest.js";
+import { RateLimitError, transcribe } from "../server/modules/sermons/transcribe.js";
 import { runNextJob, type JobDeps } from "../server/services/jobs.js";
 import { publishPost } from "../server/services/publish.js";
 
@@ -267,4 +268,54 @@ describe("sermon clips end to end (real ffmpeg)", () => {
     expect(s).toMatchObject({ status: "ready", transcript_source: "ai" });
     expect(s.clips[0].status).toBe("rendered");
   }, 120_000);
+
+  it("waits for a usage limit and carries on from the saved parts", async () => {
+    const id = (await db.query(`select id from sermons where title = 'No captions'`)).rows[0].id;
+    const file = (await db.query(`select source_file_id from sermons where id = $1`, [id])).rows[0].source_file_id;
+    // As if part 1 of a longer sermon was written before the limit was reached.
+    const progress = { file, total: 2, parts: [] as unknown[] };
+    await db.query(`update sermons set transcript = null, status = 'needs_transcript', transcript_progress = $2 where id = $1`, [id, JSON.stringify(progress)]);
+    await db.query(`delete from sermon_clips where sermon_id = $1`, [id]);
+    deps.cfg.transcription.apiKey = "test-key";
+    const realFetch = deps.fetch;
+    let calls = 0;
+    deps.fetch = async () => {
+      calls++;
+      return calls === 1 ? new Response("Rate limit reached", { status: 429, headers: { "retry-after": "900" } }) : Response.json({ segments: parseCaptions(srt()) });
+    };
+    try {
+      await app.inject({ method: "POST", url: `/api/sermons/${id}/transcribe`, headers: { cookie } });
+      expect(await runNextJob(deps)).toBe(true);
+      const job = (await db.query(`select *, extract(epoch from run_after - now())::int wait from jobs where ref_id = $1 and kind = 'transcribe' order by created_at desc limit 1`, [id])).rows[0];
+      expect(job).toMatchObject({ status: "queued", attempts: 0 });
+      expect(job.wait).toBeGreaterThan(850);
+      expect(await runNextJob(deps)).toBe(false); // not due yet
+      let s = (await app.inject({ url: `/api/sermons/${id}`, headers: { cookie } })).json();
+      expect(s.status).toBe("transcribing");
+      expect(s.transcript_parts).toEqual({ done: 0, total: 2 });
+      await db.query(`update jobs set run_after = now() where id = $1`, [job.id]);
+      while (await runNextJob(deps)) { /* finish */ }
+      s = (await app.inject({ url: `/api/sermons/${id}`, headers: { cookie } })).json();
+      expect(s).toMatchObject({ status: "ready", transcript_parts: null });
+      expect(calls).toBe(2);
+    } finally {
+      deps.fetch = realFetch;
+      deps.cfg.transcription.apiKey = "";
+    }
+  }, 120_000);
+
+  it("does not send parts again that are already written, and keeps their timings", async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "afm-long-"));
+    const long = path.join(dir, "long.mp3");
+    execFileSync("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "sine=frequency=330:sample_rate=16000", "-t", "1500", "-b:a", "32k", long]);
+    const cfg = { ...deps.cfg, transcription: { ...deps.cfg.transcription, apiKey: "test-key" } };
+    let saved: any[] = [], sent = 0, limit = 2;
+    const f: typeof fetch = async () => sent++ < limit ? Response.json({ segments: [{ start: 1, end: 2, text: `piece ${sent}` }] }) : new Response("", { status: 429 });
+    const resume = () => ({ parts: saved, onPart: async (p: any[]) => { saved = [...p]; } });
+    await expect(transcribe(cfg, long, f, resume())).rejects.toBeInstanceOf(RateLimitError);
+    expect(saved).toHaveLength(2);
+    sent = 2; limit = 9;
+    expect((await transcribe(cfg, long, f, resume())).map((x) => [x.start, x.text])).toEqual([[1, "piece 1"], [601, "piece 2"], [1201, "piece 3"]]);
+    expect(sent).toBe(3);
+  }, 60_000);
 });
